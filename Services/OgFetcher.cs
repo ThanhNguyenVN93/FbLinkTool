@@ -1,0 +1,70 @@
+using System.Net.Http;
+using System.Text.RegularExpressions;
+
+namespace FbLinkTool.Services;
+
+public record OgData(string Title, string Description, string ImageUrl);
+
+public static class OgFetcher
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = true })
+    {
+        Timeout = TimeSpan.FromSeconds(15),
+    };
+
+    public static async Task<OgData> FetchAsync(string url)
+    {
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)");
+
+        var html = await Http.GetStringAsync(url);
+
+        var title = GetMeta(html, "og:title") ?? GetTitle(html) ?? "";
+        var description = GetMeta(html, "og:description") ?? GetMeta(html, "description") ?? "";
+        var image = GetMeta(html, "og:image") ?? GetMeta(html, "og:image:secure_url") ?? "";
+
+        if (!string.IsNullOrEmpty(image) && !image.StartsWith("http"))
+        {
+            var baseUri = new Uri(url);
+            image = new Uri(baseUri, image).ToString();
+        }
+
+        return new OgData(HtmlDecode(title), HtmlDecode(description), image.Trim());
+    }
+
+    private static string? GetMeta(string html, string property)
+    {
+        var m = Regex.Match(html,
+            $@"<meta[^>]+property=[""']{Regex.Escape(property)}[""'][^>]+content=[""']([^""']*)[""']",
+            RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[1].Value;
+
+        m = Regex.Match(html,
+            $@"<meta[^>]+name=[""']{Regex.Escape(property)}[""'][^>]+content=[""']([^""']*)[""']",
+            RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[1].Value;
+
+        m = Regex.Match(html,
+            $@"<meta[^>]+content=[""']([^""']*)[""'][^>]+property=[""']{Regex.Escape(property)}[""']",
+            RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[1].Value;
+
+        m = Regex.Match(html,
+            $@"<meta[^>]+content=[""']([^""']*)[""'][^>]+name=[""']{Regex.Escape(property)}[""']",
+            RegexOptions.IgnoreCase);
+        if (m.Success) return m.Groups[1].Value;
+
+        return null;
+    }
+
+    private static string? GetTitle(string html)
+    {
+        var m = Regex.Match(html, @"<title[^>]*>([^<]+)</title>", RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value : null;
+    }
+
+    private static string HtmlDecode(string s) => s
+        .Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">")
+        .Replace("&quot;", "\"").Replace("&#39;", "'").Replace("&apos;", "'")
+        .Trim();
+}

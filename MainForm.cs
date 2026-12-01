@@ -1,0 +1,1494 @@
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using FbLinkTool.Models;
+using FbLinkTool.Services;
+using Guna.UI2.WinForms;
+
+namespace FbLinkTool;
+
+public class MainForm : Form
+{
+    [DllImport("user32.dll")]
+    private static extern int SendMessage(IntPtr hWnd, int wMsg, bool wParam, int lParam);
+    private const int WM_SETREDRAW = 0x000B;
+
+    // ---- State ----
+    private bool _isDark;
+    private string _lang = "vi";
+
+    // ---- Theme colors (computed from _isDark) ----
+    private Color C_Bg => _isDark ? Color.FromArgb(0x0F, 0x17, 0x2A) : Color.FromArgb(0xF1, 0xF5, 0xF9);
+    private Color C_Sidebar => _isDark ? Color.FromArgb(0x1E, 0x29, 0x3B) : Color.White;
+    private Color C_SidebarHover => _isDark ? Color.FromArgb(0x33, 0x44, 0x63) : Color.FromArgb(0xF1, 0xF5, 0xF9);
+    private Color C_SidebarActive => _isDark ? Color.FromArgb(0x1E, 0x40, 0x6E) : Color.FromArgb(0xDB, 0xEA, 0xFE);
+    private Color C_SidebarText => _isDark ? Color.FromArgb(0xCB, 0xD5, 0xE1) : Color.FromArgb(0x64, 0x74, 0x8B);
+    private Color C_SidebarTextActive => _isDark ? Color.White : Color.FromArgb(0x1D, 0x4E, 0xD8);
+    private Color C_SidebarBorder => _isDark ? Color.FromArgb(0x33, 0x44, 0x63) : Color.FromArgb(0xE2, 0xE8, 0xF0);
+    private Color C_Card => _isDark ? Color.FromArgb(0x1E, 0x29, 0x3B) : Color.White;
+    private Color C_Border => _isDark ? Color.FromArgb(0x33, 0x44, 0x63) : Color.FromArgb(0xE2, 0xE8, 0xF0);
+    private Color C_InputBg => _isDark ? Color.FromArgb(0x0F, 0x17, 0x2A) : Color.White;
+    private Color C_Text => _isDark ? Color.FromArgb(0xF1, 0xF5, 0xF9) : Color.FromArgb(0x1E, 0x29, 0x3B);
+    private Color C_TextSec => _isDark ? Color.FromArgb(0x94, 0xA3, 0xB8) : Color.FromArgb(0x64, 0x74, 0x8B);
+    private Color C_TextMuted => _isDark ? Color.FromArgb(0x64, 0x74, 0x8B) : Color.FromArgb(0x94, 0xA3, 0xB8);
+    private static readonly Color C_Accent = Color.FromArgb(0x38, 0x82, 0xF6);
+    private static readonly Color C_AccentHover = Color.FromArgb(0x2B, 0x6C, 0xB0);
+    private static readonly Color C_Danger = Color.FromArgb(0xEF, 0x44, 0x44);
+    private Color C_DangerSoft => _isDark ? Color.FromArgb(0x45, 0x1A, 0x1A) : Color.FromArgb(0xFE, 0xE2, 0xE2);
+    private Color C_NoteBg => _isDark ? Color.FromArgb(0x17, 0x24, 0x3B) : Color.FromArgb(0xF0, 0xF9, 0xFF);
+    private Color C_GridHeaderBg => _isDark ? Color.FromArgb(0x17, 0x24, 0x3B) : Color.FromArgb(0xF8, 0xFA, 0xFC);
+    private Color C_SelectionBg => _isDark ? Color.FromArgb(0x1E, 0x40, 0x6E) : Color.FromArgb(0xDB, 0xEA, 0xFE);
+
+    // ---- Language ----
+    private static readonly Dictionary<string, Dictionary<string, string>> Strings = new()
+    {
+        ["vi"] = new()
+        {
+            ["menu"] = "MENU",
+            ["nav_create"] = "\U0001F517  Tạo link mới",
+            ["nav_settings"] = "⚙️  Cấu hình Upload",
+            ["nav_history"] = "\U0001F4CB  Lịch sử link",
+            ["nav_help"] = "❓  Hướng dẫn",
+            ["brand_sub"] = "Rút gọn link an toàn",
+            ["create_title"] = "\U0001F517  Tạo link chia sẻ có preview ảnh",
+            ["create_sub"] = "Điền thông tin bên dưới. Ảnh sẽ được tải về và tự host trên domain của bạn, đảm bảo Facebook luôn hiển thị thumbnail.",
+            ["field_url"] = "URL bài viết *",
+            ["field_title"] = "Tiêu đề (og:title)",
+            ["field_desc"] = "Mô tả ngắn",
+            ["field_image"] = "Ảnh (URL hoặc file)",
+            ["field_slug"] = "Slug (để trống = tự sinh)",
+            ["btn_browse"] = "Chọn ảnh...",
+            ["btn_random"] = "Ngẫu nhiên",
+            ["btn_create"] = "✨  Tạo và Upload",
+            ["status_ready"] = "✅  Sẵn sàng tạo link.",
+            ["settings_title"] = "⚙️  Cấu hình Upload",
+            ["settings_sub"] = "Chọn phương thức upload: GitHub Pages (miễn phí) hoặc FTP. Thông tin được mã hoá bằng DPAPI.",
+            ["field_use_github"] = "  Dùng GitHub Pages (thay vì FTP)",
+            ["gh_section"] = "— GitHub Pages —",
+            ["field_gh_token"] = "GitHub Token (PAT)",
+            ["field_gh_repo"] = "Repository (owner/repo)",
+            ["ftp_section"] = "— FTP —",
+            ["field_host"] = "FTP Host",
+            ["field_user"] = "FTP Username",
+            ["field_pass"] = "FTP Password",
+            ["field_dir"] = "Thư mục gốc (vd: /go)",
+            ["field_ssl"] = "  Sử dụng FTPS (khuyến nghị)",
+            ["field_baseurl"] = "Base URL public",
+            ["btn_save"] = "\U0001F4BE  Lưu cấu hình",
+            ["btn_test_gh"] = "\U0001F50D  Test kết nối",
+            ["note_security"] = "\U0001F512 Token/mật khẩu được mã hoá bằng DPAPI, chỉ máy và tài khoản Windows này đọc được.\n\n\U0001F4C1 Thư mục gốc chỉ cần file tĩnh (HTML/ảnh), không cần PHP.",
+            ["msg_no_config"] = "Vui lòng cấu hình GitHub hoặc FTP ở tab Cấu hình trước.",
+            ["msg_gh_ok"] = "Kết nối GitHub thành công!",
+            ["msg_gh_fail"] = "Không kết nối được repo. Kiểm tra token và tên repo.",
+            ["status_upload_gh"] = "\U0001F4E4  Đang upload lên GitHub Pages...",
+            ["history_title"] = "\U0001F4CB  Lịch sử link đã tạo",
+            ["history_sub"] = "Quản lý tất cả link đã tạo. Chọn 1 dòng rồi thao tác.",
+            ["btn_copy"] = "\U0001F4CB  Copy link",
+            ["btn_open"] = "\U0001F310  Mở trình duyệt",
+            ["btn_debug"] = "\U0001F50D  FB Debugger",
+            ["btn_delete"] = "\U0001F5D1️  Xoá",
+            ["col_slug"] = "Slug",
+            ["col_link"] = "Link công khai",
+            ["col_target"] = "URL đích",
+            ["col_date"] = "Ngày tạo",
+            ["msg_saved"] = "Đã lưu cấu hình thành công!",
+            ["msg_info"] = "Thông báo",
+            ["msg_err"] = "Lỗi",
+            ["msg_url_invalid"] = "URL bài viết không hợp lệ (phải bắt đầu bằng http:// hoặc https://).",
+            ["msg_no_ftp"] = "Vui lòng cấu hình GitHub hoặc FTP ở tab Cấu hình trước.",
+            ["msg_no_ftp_title"] = "Thiếu cấu hình",
+            ["msg_slug_exists"] = "Slug đã tồn tại, vui lòng chọn slug khác.",
+            ["status_img"] = "⏳  Đang xử lý ảnh...",
+            ["status_upload"] = "\U0001F4E4  Đang upload lên host...",
+            ["status_done"] = "✅  Xong! Đã copy link: ",
+            ["status_error"] = "❌  Có lỗi xảy ra.",
+            ["status_copied"] = "✅  Đã copy link!",
+            ["confirm_delete"] = "Xoá link \"{0}\" khỏi host và lịch sử?",
+            ["confirm_title"] = "Xác nhận xoá",
+            ["status_deleting"] = "\U0001F5D1️  Đang xoá trên host...",
+            ["status_deleted"] = "✅  Đã xoá thành công.",
+            ["status_del_err"] = "❌  Lỗi khi xoá.",
+        },
+        ["en"] = new()
+        {
+            ["menu"] = "MENU",
+            ["nav_create"] = "\U0001F517  Create Link",
+            ["nav_settings"] = "⚙️  Upload Settings",
+            ["nav_history"] = "\U0001F4CB  Link History",
+            ["nav_help"] = "❓  Help",
+            ["brand_sub"] = "Preview-safe short links",
+            ["create_title"] = "\U0001F517  Create a shareable link with image preview",
+            ["create_sub"] = "Fill in the details below. Images will be downloaded and self-hosted on your domain to ensure Facebook always displays the thumbnail.",
+            ["field_url"] = "Post URL *",
+            ["field_title"] = "Title (og:title)",
+            ["field_desc"] = "Short description",
+            ["field_image"] = "Image (URL or file)",
+            ["field_slug"] = "Slug (leave empty = auto)",
+            ["btn_browse"] = "Browse...",
+            ["btn_random"] = "Random",
+            ["btn_create"] = "✨  Create & Upload",
+            ["status_ready"] = "✅  Ready to create link.",
+            ["settings_title"] = "⚙️  Upload Configuration",
+            ["settings_sub"] = "Choose upload method: GitHub Pages (free) or FTP. Credentials are encrypted with DPAPI.",
+            ["field_use_github"] = "  Use GitHub Pages (instead of FTP)",
+            ["gh_section"] = "— GitHub Pages —",
+            ["field_gh_token"] = "GitHub Token (PAT)",
+            ["field_gh_repo"] = "Repository (owner/repo)",
+            ["ftp_section"] = "— FTP —",
+            ["field_host"] = "FTP Host",
+            ["field_user"] = "FTP Username",
+            ["field_pass"] = "FTP Password",
+            ["field_dir"] = "Remote base dir (e.g. /go)",
+            ["field_ssl"] = "  Use FTPS (recommended)",
+            ["field_baseurl"] = "Public Base URL",
+            ["btn_save"] = "\U0001F4BE  Save Settings",
+            ["btn_test_gh"] = "\U0001F50D  Test Connection",
+            ["note_security"] = "\U0001F512 Token/password is encrypted via DPAPI — only this Windows user on this machine can decrypt it.\n\n\U0001F4C1 The remote directory only needs to serve static files (HTML/images). No PHP required.",
+            ["msg_no_config"] = "Please configure GitHub or FTP in the Upload Settings tab first.",
+            ["msg_gh_ok"] = "GitHub connection successful!",
+            ["msg_gh_fail"] = "Cannot connect to repo. Check your token and repo name.",
+            ["status_upload_gh"] = "\U0001F4E4  Uploading to GitHub Pages...",
+            ["history_title"] = "\U0001F4CB  Link History",
+            ["history_sub"] = "Manage all created links. Select a row to take action.",
+            ["btn_copy"] = "\U0001F4CB  Copy Link",
+            ["btn_open"] = "\U0001F310  Open Browser",
+            ["btn_debug"] = "\U0001F50D  FB Debugger",
+            ["btn_delete"] = "\U0001F5D1️  Delete",
+            ["col_slug"] = "Slug",
+            ["col_link"] = "Public Link",
+            ["col_target"] = "Target URL",
+            ["col_date"] = "Created",
+            ["msg_saved"] = "Settings saved successfully!",
+            ["msg_info"] = "Info",
+            ["msg_err"] = "Error",
+            ["msg_url_invalid"] = "Invalid post URL (must start with http:// or https://).",
+            ["msg_no_ftp"] = "Please configure GitHub or FTP in the Upload Settings tab first.",
+            ["msg_no_ftp_title"] = "Missing configuration",
+            ["msg_slug_exists"] = "This slug already exists. Please choose a different one.",
+            ["status_img"] = "⏳  Processing image...",
+            ["status_upload"] = "\U0001F4E4  Uploading to host via FTP...",
+            ["status_done"] = "✅  Done! Link copied: ",
+            ["status_error"] = "❌  An error occurred.",
+            ["status_copied"] = "✅  Link copied!",
+            ["confirm_delete"] = "Delete link \"{0}\" from host and local history?",
+            ["confirm_title"] = "Confirm Delete",
+            ["status_deleting"] = "\U0001F5D1️  Deleting from host...",
+            ["status_deleted"] = "✅  Deleted successfully.",
+            ["status_del_err"] = "❌  Error while deleting.",
+        },
+    };
+
+    private string L(string key) => Strings[_lang].TryGetValue(key, out var v) ? v : key;
+
+    // ---- Data ----
+    private readonly LinkStore _store;
+    private AppSettings _settings;
+
+    // ---- Controls (reused across rebuilds) ----
+    private readonly Guna2TextBox _txtTargetUrl = new();
+    private readonly Guna2TextBox _txtTitle = new();
+    private readonly Guna2TextBox _txtDescription = new();
+    private readonly Guna2TextBox _txtImageSource = new();
+    private readonly Guna2TextBox _txtSlug = new();
+    private readonly Guna2TextBox _txtFtpHost = new();
+    private readonly Guna2TextBox _txtFtpUser = new();
+    private readonly Guna2TextBox _txtFtpPass = new();
+    private readonly Guna2TextBox _txtRemoteDir = new();
+    private readonly Guna2TextBox _txtBaseUrl = new();
+    private readonly Guna2CheckBox _chkUseSsl = new();
+    private readonly Guna2CheckBox _chkUseGitHub = new();
+    private readonly Guna2TextBox _txtGitHubToken = new();
+    private readonly Guna2TextBox _txtGitHubRepo = new();
+    private readonly Guna2Button _btnCreate = new();
+    private readonly Guna2Button _btnSaveSettings = new();
+    private readonly Guna2Button _btnTestGitHub = new();
+    private readonly Guna2DataGridView _grid = new();
+    private readonly Guna2ProgressBar _progress = new();
+    private readonly Label _lblStatus = new();
+
+    // ---- Layout state ----
+    private readonly Panel _root = new() { Dock = DockStyle.Fill };
+    private readonly List<Panel> _pages = new();
+    private readonly List<Guna2Button> _navButtons = new();
+    private bool _eventsAttached;
+    private int _currentPage;
+
+    public MainForm()
+    {
+        Text = "FB Link Tool";
+        Width = 1100;
+        Height = 760;
+        MinimumSize = new Size(960, 640);
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Segoe UI", 10F);
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+
+        // App icon
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Resources", "app.ico");
+        if (File.Exists(iconPath))
+            Icon = new Icon(iconPath);
+
+        _settings = SecureConfig.Load();
+        var localDataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FbLinkTool");
+        _store = new LinkStore(Path.Combine(localDataDir, "links.json"));
+
+        Controls.Add(_root);
+        BuildUi();
+        AttachEvents();
+        LoadSettingsIntoUi();
+        ReloadHistory();
+        SelectPage(0);
+    }
+
+    // =========================================================
+    // UI Build / Rebuild
+    // =========================================================
+
+    private void RebuildUi()
+    {
+        _currentPage = _pages.FindIndex(p => p.Visible);
+        if (_currentPage < 0) _currentPage = 0;
+
+        SendMessage(Handle, WM_SETREDRAW, false, 0);
+        try
+        {
+            SuspendLayout();
+            _root.SuspendLayout();
+
+            _root.Controls.Clear();
+            _pages.Clear();
+            _navButtons.Clear();
+
+            BuildUi();
+            LoadSettingsIntoUi();
+            ReloadHistory();
+            SelectPage(_currentPage);
+
+            _root.ResumeLayout(true);
+            ResumeLayout(true);
+        }
+        finally
+        {
+            SendMessage(Handle, WM_SETREDRAW, true, 0);
+            Invalidate(true);
+            Update();
+        }
+    }
+
+    private void BuildUi()
+    {
+        BackColor = C_Bg;
+        _root.BackColor = C_Bg;
+
+        // ========== Sidebar ==========
+        var sidebar = new Guna2Panel
+        {
+            Dock = DockStyle.Left,
+            Width = 250,
+            FillColor = C_Sidebar,
+        };
+        sidebar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(C_SidebarBorder);
+            e.Graphics.DrawLine(pen, sidebar.Width - 1, 0, sidebar.Width - 1, sidebar.Height);
+        };
+
+        // -- Footer (add first, Dock.Bottom) --
+        var footer = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 70,
+            BackColor = Color.Transparent,
+            Padding = new Padding(16, 8, 16, 10),
+        };
+
+        var footerVer = new Label
+        {
+            Text = "v1.0  ·  .NET 8",
+            Dock = DockStyle.Bottom,
+            ForeColor = C_TextMuted,
+            Font = new Font("Segoe UI", 8F),
+            TextAlign = ContentAlignment.MiddleLeft,
+            Height = 18,
+            BackColor = Color.Transparent,
+        };
+
+        var footerFlow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 36,
+            FlowDirection = FlowDirection.LeftToRight,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0, 0, 0, 4),
+        };
+
+        var sidebarBtnFill = _isDark ? Color.FromArgb(0x33, 0x44, 0x63) : Color.FromArgb(0xF1, 0xF5, 0xF9);
+        var sidebarBtnText = _isDark ? Color.FromArgb(0xCB, 0xD5, 0xE1) : Color.FromArgb(0x64, 0x74, 0x8B);
+
+        var btnTheme = new Guna2Button
+        {
+            Text = _isDark ? "☀  Light" : "\U0001F319  Dark",
+            Width = 100, Height = 32,
+            FillColor = sidebarBtnFill,
+            ForeColor = sidebarBtnText,
+            BorderRadius = 8,
+            Font = new Font("Segoe UI", 8.5F),
+            Cursor = Cursors.Hand,
+            Margin = new Padding(0, 0, 6, 0),
+        };
+        btnTheme.HoverState.FillColor = C_Accent;
+        btnTheme.HoverState.ForeColor = Color.White;
+        btnTheme.Click += (_, _) => { _isDark = !_isDark; RebuildUi(); };
+
+        var btnLang = new Guna2Button
+        {
+            Text = _lang == "vi" ? "EN" : "VI",
+            Width = 56, Height = 32,
+            FillColor = sidebarBtnFill,
+            ForeColor = sidebarBtnText,
+            BorderRadius = 8,
+            Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+        };
+        btnLang.HoverState.FillColor = C_Accent;
+        btnLang.HoverState.ForeColor = Color.White;
+        btnLang.Click += (_, _) => { _lang = _lang == "vi" ? "en" : "vi"; RebuildUi(); };
+
+        footerFlow.Controls.Add(btnTheme);
+        footerFlow.Controls.Add(btnLang);
+
+        footer.Controls.Add(footerFlow);
+        footer.Controls.Add(footerVer);
+        sidebar.Controls.Add(footer);
+
+        // -- Nav (add second, Dock.Top) --
+        var navHost = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            Padding = new Padding(16, 16, 16, 0),
+            BackColor = Color.Transparent,
+        };
+        var navLabel = new Label
+        {
+            Text = L("menu"),
+            Font = new Font("Segoe UI", 8F, FontStyle.Bold),
+            ForeColor = C_TextMuted,
+            AutoSize = true,
+            Margin = new Padding(6, 0, 0, 10),
+        };
+        navHost.Controls.Add(navLabel);
+
+        var navCreate = CreateNavButton(L("nav_create"));
+        var navSettings = CreateNavButton(L("nav_settings"));
+        var navHistory = CreateNavButton(L("nav_history"));
+        var navHelp = CreateNavButton(L("nav_help"));
+        navHost.Controls.Add(navCreate);
+        navHost.Controls.Add(navSettings);
+        navHost.Controls.Add(navHistory);
+        navHost.Controls.Add(navHelp);
+        _navButtons.AddRange(new[] { navCreate, navSettings, navHistory, navHelp });
+
+        for (int i = 0; i < _navButtons.Count; i++)
+        {
+            int idx = i;
+            _navButtons[i].Click += (_, _) => SelectPage(idx);
+        }
+        sidebar.Controls.Add(navHost);
+
+        // -- Brand header (add last, Dock.Top → ends up at very top) --
+        sidebar.Controls.Add(BuildBrandHeader());
+
+        // ========== Content area ==========
+        var contentHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = C_Bg,
+            Padding = new Padding(32, 28, 32, 28),
+        };
+
+        var pageCreate = BuildCreatePage();
+        var pageSettings = BuildSettingsPage();
+        var pageHistory = BuildHistoryPage();
+        var pageHelp = BuildHelpPage();
+
+        foreach (var p in new[] { pageCreate, pageSettings, pageHistory, pageHelp })
+        {
+            p.Dock = DockStyle.Fill;
+            contentHost.Controls.Add(p);
+            _pages.Add(p);
+        }
+
+        _root.Controls.Add(contentHost);
+        _root.Controls.Add(sidebar);
+    }
+
+    private Panel BuildBrandHeader()
+    {
+        var header = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 76,
+            BackColor = Color.Transparent,
+        };
+
+        var badge = new Guna2Panel
+        {
+            Size = new Size(42, 42),
+            Location = new Point(20, 17),
+            FillColor = C_Accent,
+            BorderRadius = 11,
+        };
+        badge.Controls.Add(new Label
+        {
+            Text = "FB", Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter,
+        });
+
+        header.Controls.Add(badge);
+        header.Controls.Add(new Label
+        {
+            Text = "FB Link Tool",
+            Location = new Point(72, 17),
+            AutoSize = true,
+            Font = new Font("Segoe UI Semibold", 13F, FontStyle.Bold),
+            ForeColor = C_Text,
+            BackColor = Color.Transparent,
+        });
+        header.Controls.Add(new Label
+        {
+            Text = L("brand_sub"),
+            Location = new Point(72, 41),
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8.5F),
+            ForeColor = C_TextMuted,
+            BackColor = Color.Transparent,
+        });
+
+        header.Paint += (_, e) =>
+        {
+            using var pen = new Pen(C_SidebarBorder);
+            e.Graphics.DrawLine(pen, 20, header.Height - 1, header.Width - 20, header.Height - 1);
+        };
+        return header;
+    }
+
+    private Guna2Button CreateNavButton(string text)
+    {
+        var btn = new Guna2Button
+        {
+            Text = "  " + text,
+            Width = 214,
+            Height = 44,
+            TextAlign = HorizontalAlignment.Left,
+            Margin = new Padding(0, 0, 0, 4),
+            FillColor = Color.Transparent,
+            ForeColor = C_SidebarText,
+            BorderRadius = 10,
+            Font = new Font("Segoe UI", 10F),
+            Cursor = Cursors.Hand,
+        };
+        btn.HoverState.FillColor = C_SidebarHover;
+        btn.HoverState.ForeColor = _isDark ? Color.White : C_Accent;
+        return btn;
+    }
+
+    private void SelectPage(int index)
+    {
+        _currentPage = index;
+        SendMessage(Handle, WM_SETREDRAW, false, 0);
+        try
+        {
+            SuspendLayout();
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                _pages[i].Visible = i == index;
+                bool active = i == index;
+                _navButtons[i].FillColor = active ? C_SidebarActive : Color.Transparent;
+                _navButtons[i].ForeColor = active ? C_SidebarTextActive : C_SidebarText;
+                _navButtons[i].Font = new Font("Segoe UI", 10F, active ? FontStyle.Bold : FontStyle.Regular);
+            }
+            ResumeLayout(true);
+        }
+        finally
+        {
+            SendMessage(Handle, WM_SETREDRAW, true, 0);
+            Invalidate(true);
+            Update();
+        }
+    }
+
+    // ==================== Page: Create ====================
+
+    private Panel BuildCreatePage()
+    {
+        var card = CreateCard();
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 3,
+            AutoSize = false,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
+
+        AddHeader(layout, L("create_title"), L("create_sub"));
+
+        var btnBrowse = new Guna2Button();
+        var btnRandom = new Guna2Button();
+
+        AddFieldRow(layout, L("field_url"), _txtTargetUrl);
+        AddFieldRow(layout, L("field_title"), _txtTitle);
+        AddFieldRow(layout, L("field_desc"), _txtDescription);
+
+        StyleSecondaryButton(btnBrowse, L("btn_browse"));
+        btnBrowse.Click += (_, _) => BtnBrowseImage_Click(null, EventArgs.Empty);
+        AddFieldRow(layout, L("field_image"), _txtImageSource, btnBrowse);
+
+        StyleSecondaryButton(btnRandom, L("btn_random"));
+        btnRandom.Click += (_, _) => _txtSlug.Text = RandomSlug();
+        AddFieldRow(layout, L("field_slug"), _txtSlug, btnRandom);
+
+        // Action button
+        int actionRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 22, 0, 0) };
+        StylePrimaryButton(_btnCreate, L("btn_create"));
+        _btnCreate.Width = 260;
+        _btnCreate.Height = 46;
+        actionWrap.Controls.Add(_btnCreate);
+        layout.Controls.Add(actionWrap, 1, actionRow);
+        layout.SetColumnSpan(actionWrap, 2);
+
+        // Status
+        int statusRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var statusWrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+        _progress.Style = ProgressBarStyle.Marquee;
+        _progress.Height = 5;
+        _progress.Dock = DockStyle.Top;
+        _progress.Margin = new Padding(0, 0, 0, 10);
+        _progress.ProgressColor = C_Accent;
+        _progress.ProgressColor2 = Color.FromArgb(0x10, 0xB9, 0x81);
+        _progress.BorderRadius = 3;
+        _progress.Visible = false;
+        _lblStatus.AutoSize = true;
+        _lblStatus.ForeColor = C_TextSec;
+        _lblStatus.Font = new Font("Segoe UI", 9.5F);
+        _lblStatus.Text = L("status_ready");
+        statusWrap.Controls.Add(_progress);
+        statusWrap.Controls.Add(_lblStatus);
+        layout.Controls.Add(statusWrap, 1, statusRow);
+        layout.SetColumnSpan(statusWrap, 2);
+
+        int fillRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, fillRow);
+
+        card.Controls.Add(layout);
+        return card;
+    }
+
+    // ==================== Page: Settings ====================
+
+    private Panel BuildSettingsPage()
+    {
+        var card = CreateCard();
+        var scrollHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = Color.Transparent,
+        };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            ColumnCount = 2,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+        };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+
+        AddHeader(layout, L("settings_title"), L("settings_sub"));
+
+        // Use GitHub checkbox
+        _chkUseGitHub.Text = L("field_use_github");
+        _chkUseGitHub.CheckedState.FillColor = C_Accent;
+        _chkUseGitHub.ForeColor = C_Text;
+        _chkUseGitHub.Font = new Font("Segoe UI", 10F, FontStyle.Bold);
+        _chkUseGitHub.Dock = DockStyle.Fill;
+        int ghToggleRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, ghToggleRow);
+        layout.Controls.Add(_chkUseGitHub, 1, ghToggleRow);
+
+        // GitHub section header
+        AddSectionLabel(layout, L("gh_section"));
+        _txtGitHubToken.UseSystemPasswordChar = true;
+        AddFieldRow(layout, L("field_gh_token"), _txtGitHubToken);
+        AddFieldRow(layout, L("field_gh_repo"), _txtGitHubRepo);
+
+        // Test GitHub button
+        int testRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        StyleSecondaryButton(_btnTestGitHub, L("btn_test_gh"));
+        _btnTestGitHub.Width = 180;
+        _btnTestGitHub.Margin = new Padding(0, 4, 0, 8);
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, testRow);
+        layout.Controls.Add(_btnTestGitHub, 1, testRow);
+
+        // FTP section header
+        AddSectionLabel(layout, L("ftp_section"));
+        AddFieldRow(layout, L("field_host"), _txtFtpHost);
+        AddFieldRow(layout, L("field_user"), _txtFtpUser);
+        _txtFtpPass.UseSystemPasswordChar = true;
+        AddFieldRow(layout, L("field_pass"), _txtFtpPass);
+
+        _chkUseSsl.Text = L("field_ssl");
+        _chkUseSsl.CheckedState.FillColor = C_Accent;
+        _chkUseSsl.ForeColor = C_Text;
+        _chkUseSsl.Font = new Font("Segoe UI", 10F);
+        _chkUseSsl.Dock = DockStyle.Fill;
+        int sslRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, sslRow);
+        layout.Controls.Add(_chkUseSsl, 1, sslRow);
+
+        // Common fields
+        AddFieldRow(layout, L("field_dir"), _txtRemoteDir);
+        AddFieldRow(layout, L("field_baseurl"), _txtBaseUrl);
+
+        int btnRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        StylePrimaryButton(_btnSaveSettings, L("btn_save"));
+        _btnSaveSettings.Width = 200;
+        _btnSaveSettings.Height = 46;
+        _btnSaveSettings.Margin = new Padding(0, 22, 0, 0);
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, btnRow);
+        layout.Controls.Add(_btnSaveSettings, 1, btnRow);
+
+        // Note panel
+        int noteRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var notePanel = new Guna2Panel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            FillColor = C_NoteBg,
+            BorderRadius = 10,
+            Margin = new Padding(0, 20, 0, 0),
+            Padding = new Padding(16, 12, 16, 12),
+        };
+        notePanel.Controls.Add(new Label
+        {
+            AutoSize = true,
+            MaximumSize = new Size(500, 0),
+            ForeColor = C_TextSec,
+            Font = new Font("Segoe UI", 9F),
+            Text = L("note_security"),
+        });
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, noteRow);
+        layout.Controls.Add(notePanel, 1, noteRow);
+
+        scrollHost.Controls.Add(layout);
+        card.Controls.Add(scrollHost);
+        return card;
+    }
+
+    private void AddSectionLabel(TableLayoutPanel layout, string text)
+    {
+        int row = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var lbl = new Label
+        {
+            Text = text,
+            AutoSize = true,
+            ForeColor = C_TextMuted,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            Margin = new Padding(0, 14, 0, 4),
+        };
+        layout.Controls.Add(lbl, 0, row);
+        layout.SetColumnSpan(lbl, 2);
+    }
+
+    // ==================== Page: History ====================
+
+    private Panel BuildHistoryPage()
+    {
+        var card = CreateCard();
+        var container = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        container.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        container.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var headerPanel = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
+            Margin = new Padding(0, 0, 0, 8),
+        };
+        headerPanel.Controls.Add(new Label
+        {
+            Text = L("history_title"),
+            Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+            ForeColor = C_Text,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 4),
+        });
+        headerPanel.Controls.Add(new Label
+        {
+            Text = L("history_sub"),
+            Font = new Font("Segoe UI", 9.5F),
+            ForeColor = C_TextSec,
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 10),
+        });
+        container.Controls.Add(headerPanel, 0, 0);
+
+        var toolbar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 16) };
+        var btnCopy = new Guna2Button();
+        var btnOpen = new Guna2Button();
+        var btnDebug = new Guna2Button();
+        var btnDel = new Guna2Button();
+        StyleSecondaryButton(btnCopy, L("btn_copy"));
+        StyleSecondaryButton(btnOpen, L("btn_open"));
+        StyleSecondaryButton(btnDebug, L("btn_debug"));
+        StyleDangerButton(btnDel, L("btn_delete"));
+        btnCopy.Click += (_, _) => WithSelected(e => { Clipboard.SetText(e.PublicLink); _lblStatus.Text = L("status_copied"); });
+        btnOpen.Click += (_, _) => WithSelected(e => OpenUrl(e.PublicLink));
+        btnDebug.Click += (_, _) => WithSelected(e => OpenUrl("https://developers.facebook.com/tools/debug/?q=" + Uri.EscapeDataString(e.PublicLink)));
+        btnDel.Click += async (_, _) => await DeleteSelectedAsync();
+        toolbar.Controls.Add(btnCopy);
+        toolbar.Controls.Add(btnOpen);
+        toolbar.Controls.Add(btnDebug);
+        toolbar.Controls.Add(btnDel);
+        container.Controls.Add(toolbar, 0, 1);
+
+        // Grid — columns only added once
+        _grid.Dock = DockStyle.Fill;
+        _grid.AllowUserToAddRows = false;
+        _grid.AllowUserToDeleteRows = false;
+        _grid.ReadOnly = true;
+        _grid.RowHeadersVisible = false;
+        _grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        _grid.MultiSelect = false;
+        _grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        _grid.ColumnHeadersHeight = 44;
+        _grid.RowTemplate.Height = 40;
+        _grid.BackgroundColor = C_Card;
+        _grid.BorderStyle = BorderStyle.None;
+        _grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        _grid.GridColor = C_Border;
+        _grid.DefaultCellStyle.Font = new Font("Segoe UI", 9.5F);
+        _grid.DefaultCellStyle.ForeColor = C_Text;
+        _grid.DefaultCellStyle.BackColor = C_Card;
+        _grid.DefaultCellStyle.SelectionBackColor = C_SelectionBg;
+        _grid.DefaultCellStyle.SelectionForeColor = _isDark ? Color.White : C_Accent;
+        _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+        _grid.ColumnHeadersDefaultCellStyle.ForeColor = C_TextSec;
+        _grid.ColumnHeadersDefaultCellStyle.BackColor = C_GridHeaderBg;
+        _grid.EnableHeadersVisualStyles = false;
+
+        if (_grid.Columns.Count == 0)
+        {
+            _grid.Columns.Add("Slug", L("col_slug"));
+            _grid.Columns.Add("PublicLink", L("col_link"));
+            _grid.Columns.Add("TargetUrl", L("col_target"));
+            _grid.Columns.Add("Created", L("col_date"));
+            _grid.Columns["Slug"].FillWeight = 15;
+            _grid.Columns["PublicLink"].FillWeight = 30;
+            _grid.Columns["TargetUrl"].FillWeight = 40;
+            _grid.Columns["Created"].FillWeight = 15;
+        }
+        else
+        {
+            _grid.Columns["Slug"].HeaderText = L("col_slug");
+            _grid.Columns["PublicLink"].HeaderText = L("col_link");
+            _grid.Columns["TargetUrl"].HeaderText = L("col_target");
+            _grid.Columns["Created"].HeaderText = L("col_date");
+        }
+
+        container.Controls.Add(_grid, 0, 2);
+        card.Controls.Add(container);
+        return card;
+    }
+
+    // ==================== Page: Help ====================
+
+    private Panel BuildHelpPage()
+    {
+        var card = CreateCard();
+        var scrollHost = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Color.Transparent };
+        var layout = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0),
+        };
+
+        layout.Controls.Add(HelpHeading(_lang == "vi" ? "❓  Hướng dẫn sử dụng" : "❓  How to Use"));
+        layout.Controls.Add(HelpSub(_lang == "vi"
+            ? "FB Link Tool tạo link rút gọn kèm thumbnail đảm bảo hiển thị khi chia sẻ trên Facebook."
+            : "FB Link Tool creates short links with guaranteed thumbnails when shared on Facebook."));
+
+        // Step 1
+        layout.Controls.Add(HelpStep("1", _lang == "vi" ? "Cấu hình Upload" : "Configure Upload",
+            _lang == "vi"
+                ? "Vào tab Cấu hình Upload. Tích chọn \"Dùng GitHub Pages\" (khuyến nghị — miễn phí).\n• GitHub Token: tạo tại github.com → Settings → Developer Settings → Personal Access Tokens → repo scope.\n• Repository: nhập dạng owner/repo (vd: ThanhNguyenVN93/ThanhNguyenVN93.github.io).\n• Base URL: đường dẫn công khai, vd: https://thanhnguyenvn93.github.io/go\n• Nhấn Test kết nối để xác nhận, rồi Lưu cấu hình."
+                : "Go to Upload Settings. Enable \"Use GitHub Pages\" (recommended — free).\n• GitHub Token: create at github.com → Settings → Developer Settings → Personal Access Tokens → repo scope.\n• Repository: enter as owner/repo (e.g. ThanhNguyenVN93/ThanhNguyenVN93.github.io).\n• Base URL: public URL, e.g. https://thanhnguyenvn93.github.io/go\n• Click Test Connection to verify, then Save Settings."));
+
+        // Step 2
+        layout.Controls.Add(HelpStep("2", _lang == "vi" ? "Tạo link mới" : "Create a New Link",
+            _lang == "vi"
+                ? "Vào tab Tạo link mới:\n1. Dán URL bài viết gốc vào ô URL → app tự động lấy tiêu đề, mô tả và ảnh thumbnail.\n2. Chỉnh sửa tiêu đề/mô tả nếu muốn.\n3. Nhấn ✨ Tạo và Upload — app sẽ:\n   • Tải ảnh về và host trên server của bạn.\n   • Tạo trang HTML tĩnh với đầy đủ OG tags.\n   • Upload lên GitHub Pages.\n   • Chờ GitHub Pages deploy (khoảng 1–2 phút lần đầu).\n   • Tự động copy link vào clipboard."
+                : "Go to Create Link:\n1. Paste the original post URL → app auto-fetches title, description and thumbnail image.\n2. Edit title/description if needed.\n3. Click ✨ Create & Upload — the app will:\n   • Download and host the image on your server.\n   • Generate a static HTML page with full OG tags.\n   • Upload to GitHub Pages.\n   • Wait for GitHub Pages to deploy (~1–2 min first time).\n   • Auto-copy the short link to clipboard."));
+
+        // Step 3
+        layout.Controls.Add(HelpStep("3", _lang == "vi" ? "Chia sẻ lên Facebook" : "Share to Facebook",
+            _lang == "vi"
+                ? "Dán link vừa tạo vào Facebook.\n• Thumbnail sẽ hiển thị đúng vì ảnh được host trực tiếp — Facebook không bị chặn hotlink.\n• Tiêu đề và mô tả lấy từ og:title / og:description bạn đã điền.\n\nNếu Facebook vẫn hiện cache cũ: vào developers.facebook.com/tools/debug, dán link và nhấn \"Scrape Again\"."
+                : "Paste the generated link into Facebook.\n• Thumbnail shows correctly because the image is self-hosted — no hotlink blocking.\n• Title and description come from the og:title / og:description you entered.\n\nIf Facebook shows stale cache: go to developers.facebook.com/tools/debug, paste the link and click \"Scrape Again\"."));
+
+        // Step 4
+        layout.Controls.Add(HelpStep("4", _lang == "vi" ? "Quản lý link (Lịch sử)" : "Manage Links (History)",
+            _lang == "vi"
+                ? "Tab Lịch sử link liệt kê tất cả link đã tạo.\n• Copy link: sao chép link công khai.\n• Mở trình duyệt: mở link để kiểm tra.\n• FB Debugger: kiểm tra OG tags trực tiếp trên Facebook.\n• Xoá: xoá file khỏi GitHub Pages và khỏi lịch sử local."
+                : "The Link History tab lists all created links.\n• Copy Link: copies the public link.\n• Open Browser: opens the link to verify.\n• FB Debugger: check OG tags on Facebook's tool.\n• Delete: removes files from GitHub Pages and local history."));
+
+        // Tips
+        layout.Controls.Add(HelpTips(_lang == "vi"));
+
+        scrollHost.Controls.Add(layout);
+        card.Controls.Add(scrollHost);
+        return card;
+    }
+
+    private Label HelpHeading(string text) => new Label
+    {
+        Text = text,
+        Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+        ForeColor = C_Text,
+        AutoSize = true,
+        Margin = new Padding(0, 0, 0, 6),
+    };
+
+    private Label HelpSub(string text) => new Label
+    {
+        Text = text,
+        Font = new Font("Segoe UI", 10F),
+        ForeColor = C_TextSec,
+        AutoSize = true,
+        MaximumSize = new Size(680, 0),
+        Margin = new Padding(0, 0, 0, 20),
+    };
+
+    private Guna2Panel HelpStep(string num, string title, string body)
+    {
+        var panel = new Guna2Panel
+        {
+            AutoSize = true,
+            FillColor = C_NoteBg,
+            BorderRadius = 12,
+            Margin = new Padding(0, 0, 0, 12),
+            Padding = new Padding(16, 14, 16, 14),
+        };
+
+        var inner = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0),
+        };
+
+        var titleFlow = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+
+        var badge = new Guna2Panel
+        {
+            Size = new Size(28, 28),
+            FillColor = C_Accent,
+            BorderRadius = 8,
+            Margin = new Padding(0, 0, 10, 0),
+        };
+        badge.Controls.Add(new Label
+        {
+            Text = num,
+            Dock = DockStyle.Fill,
+            ForeColor = Color.White,
+            Font = new Font("Segoe UI", 9F, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleCenter,
+        });
+
+        titleFlow.Controls.Add(badge);
+        titleFlow.Controls.Add(new Label
+        {
+            Text = title,
+            Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold),
+            ForeColor = C_Text,
+            AutoSize = true,
+            Margin = new Padding(0, 4, 0, 0),
+        });
+        inner.Controls.Add(titleFlow);
+        inner.Controls.Add(new Label
+        {
+            Text = body,
+            Font = new Font("Segoe UI", 9.5F),
+            ForeColor = C_TextSec,
+            AutoSize = true,
+            MaximumSize = new Size(640, 0),
+        });
+
+        panel.Controls.Add(inner);
+        return panel;
+    }
+
+    private Guna2Panel HelpTips(bool isVi)
+    {
+        var tips = isVi ? new[]
+        {
+            "💡  Ảnh nên có kích thước ≥ 1200×630 px để Facebook hiển thị thumbnail lớn.",
+            "💡  Nếu site gốc chặn hotlink, hãy dùng file ảnh local (nhấn Chọn ảnh...) thay vì URL.",
+            "💡  Slug có thể tự đặt hoặc để trống để app tự sinh ngẫu nhiên 6 ký tự.",
+            "💡  GitHub Pages có thể mất 1–3 phút deploy lần đầu — app sẽ tự chờ và báo khi xong.",
+            "💡  Token GitHub cần quyền repo. Chọn hết thời hạn 90 ngày và gia hạn khi hết.",
+        } : new[]
+        {
+            "💡  Images should be ≥ 1200×630 px for Facebook to show a large thumbnail.",
+            "💡  If the source site blocks hotlinking, use a local image file (Browse...) instead of a URL.",
+            "💡  Slug can be custom or left blank for a random 6-character slug.",
+            "💡  GitHub Pages may take 1–3 minutes to deploy — the app waits and notifies you.",
+            "💡  GitHub Token needs 'repo' scope. Set an expiry of 90 days and renew when it expires.",
+        };
+
+        var panel = new Guna2Panel
+        {
+            AutoSize = true,
+            FillColor = _isDark ? Color.FromArgb(0x1A, 0x2E, 0x1A) : Color.FromArgb(0xF0, 0xFD, 0xF4),
+            BorderRadius = 12,
+            Margin = new Padding(0, 4, 0, 0),
+            Padding = new Padding(16, 14, 16, 14),
+        };
+
+        var inner = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+        };
+        inner.Controls.Add(new Label
+        {
+            Text = isVi ? "Mẹo & Lưu ý" : "Tips & Notes",
+            Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold),
+            ForeColor = _isDark ? Color.FromArgb(0x4A, 0xDE, 0x80) : Color.FromArgb(0x16, 0xA3, 0x4A),
+            AutoSize = true,
+            Margin = new Padding(0, 0, 0, 8),
+        });
+        foreach (var tip in tips)
+        {
+            inner.Controls.Add(new Label
+            {
+                Text = tip,
+                Font = new Font("Segoe UI", 9.5F),
+                ForeColor = C_TextSec,
+                AutoSize = true,
+                MaximumSize = new Size(640, 0),
+                Margin = new Padding(0, 0, 0, 4),
+            });
+        }
+        panel.Controls.Add(inner);
+        return panel;
+    }
+
+    // ==================== UI Helpers ====================
+
+    private Panel CreateCard()
+    {
+        var card = new Guna2Panel
+        {
+            FillColor = C_Card,
+            BorderRadius = 16,
+            Padding = new Padding(32, 28, 32, 28),
+        };
+        card.ShadowDecoration.Enabled = true;
+        card.ShadowDecoration.Color = Color.FromArgb(_isDark ? 40 : 20, 0, 0, 0);
+        card.ShadowDecoration.Depth = 20;
+        card.ShadowDecoration.BorderRadius = 16;
+        return card;
+    }
+
+    private void AddHeader(TableLayoutPanel layout, string title, string subtitle)
+    {
+        int row = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var wrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 24) };
+        wrap.Controls.Add(new Label
+        {
+            Text = title,
+            Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+            ForeColor = C_Text,
+            AutoSize = true,
+        });
+        wrap.Controls.Add(new Label
+        {
+            Text = subtitle,
+            Font = new Font("Segoe UI", 9.5F),
+            ForeColor = C_TextSec,
+            AutoSize = true,
+            MaximumSize = new Size(600, 0),
+            Margin = new Padding(0, 6, 0, 0),
+        });
+        layout.Controls.Add(wrap, 0, row);
+        layout.SetColumnSpan(wrap, layout.ColumnCount);
+    }
+
+    private void AddFieldRow(TableLayoutPanel layout, string label, Control input, Control? extra = null)
+    {
+        int row = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        layout.Controls.Add(new Label
+        {
+            Text = label,
+            AutoSize = true,
+            ForeColor = C_TextSec,
+            Font = new Font("Segoe UI", 9.5F),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 16, 12, 0),
+        }, 0, row);
+
+        StyleTextBox(input);
+        input.Dock = DockStyle.Fill;
+        input.Margin = new Padding(0, 8, extra != null ? 10 : 0, 8);
+        layout.Controls.Add(input, 1, row);
+
+        if (extra != null)
+        {
+            if (extra is Guna2Button eb) eb.AutoSize = false;
+            extra.Dock = DockStyle.Fill;
+            extra.Margin = new Padding(0, 8, 0, 8);
+            layout.Controls.Add(extra, 2, row);
+        }
+    }
+
+    private void StyleTextBox(Control input)
+    {
+        if (input is Guna2TextBox tb)
+        {
+            tb.BorderRadius = 10;
+            tb.BorderThickness = 1;
+            tb.BorderColor = C_Border;
+            tb.FocusedState.BorderColor = C_Accent;
+            tb.Font = new Font("Segoe UI", 10F);
+            tb.FillColor = C_InputBg;
+            tb.ForeColor = C_Text;
+            tb.Height = 42;
+        }
+    }
+
+    private void StylePrimaryButton(Guna2Button btn, string text)
+    {
+        btn.Text = text.Replace("&", "&&");
+        btn.Height = 46;
+        btn.FillColor = C_Accent;
+        btn.ForeColor = Color.White;
+        btn.BorderRadius = 10;
+        btn.Font = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold);
+        btn.Cursor = Cursors.Hand;
+        btn.HoverState.FillColor = C_AccentHover;
+    }
+
+    private void StyleSecondaryButton(Guna2Button btn, string text)
+    {
+        btn.Text = text.Replace("&", "&&");
+        btn.Height = 38;
+        btn.AutoSize = false;
+        btn.Padding = new Padding(12, 0, 12, 0);
+        btn.FillColor = C_Card;
+        btn.ForeColor = C_Text;
+        btn.BorderRadius = 10;
+        btn.BorderThickness = 1;
+        btn.BorderColor = C_Border;
+        btn.Font = new Font("Segoe UI", 9.5F);
+        btn.Cursor = Cursors.Hand;
+        btn.HoverState.FillColor = C_SidebarHover;
+        btn.HoverState.BorderColor = C_Accent;
+        btn.Margin = new Padding(0, 0, 10, 0);
+    }
+
+    private void StyleDangerButton(Guna2Button btn, string text)
+    {
+        StyleSecondaryButton(btn, text);
+        btn.ForeColor = C_Danger;
+        btn.BorderColor = C_Danger;
+        btn.HoverState.FillColor = C_DangerSoft;
+        btn.HoverState.BorderColor = C_Danger;
+    }
+
+    // =========================================================
+    // Events (attached once)
+    // =========================================================
+
+    private void AttachEvents()
+    {
+        if (_eventsAttached) return;
+        _eventsAttached = true;
+        _btnCreate.Click += BtnCreate_Click;
+        _btnSaveSettings.Click += BtnSaveSettings_Click;
+        _btnTestGitHub.Click += BtnTestGitHub_Click;
+        _txtTargetUrl.Leave += TxtTargetUrl_Leave;
+    }
+
+    // =========================================================
+    // Business Logic
+    // =========================================================
+
+    private void LoadSettingsIntoUi()
+    {
+        _chkUseGitHub.Checked = _settings.UseGitHub;
+        _txtGitHubToken.Text = _settings.GitHub.Token;
+        _txtGitHubRepo.Text = string.IsNullOrEmpty(_settings.GitHub.Owner)
+            ? ""
+            : $"{_settings.GitHub.Owner}/{_settings.GitHub.Repo}";
+        _txtFtpHost.Text = _settings.Ftp.Host;
+        _txtFtpUser.Text = _settings.Ftp.Username;
+        _txtFtpPass.Text = _settings.Ftp.Password;
+        _txtRemoteDir.Text = _settings.UseGitHub
+            ? (_settings.GitHub.BasePath is { Length: > 0 } bp ? bp : "go")
+            : _settings.Ftp.RemoteBaseDir;
+        _chkUseSsl.Checked = _settings.Ftp.UseSsl;
+        _txtBaseUrl.Text = _settings.BaseUrl;
+    }
+
+    private void BtnSaveSettings_Click(object? sender, EventArgs e)
+    {
+        _settings.UseGitHub = _chkUseGitHub.Checked;
+
+        // GitHub
+        _settings.GitHub.Token = _txtGitHubToken.Text.Trim();
+        var repoParts = _txtGitHubRepo.Text.Trim().Split('/');
+        if (repoParts.Length >= 2)
+        {
+            _settings.GitHub.Owner = repoParts[0].Trim();
+            _settings.GitHub.Repo = repoParts[1].Trim();
+        }
+        _settings.GitHub.BasePath = _txtRemoteDir.Text.Trim().Trim('/');
+
+        // FTP
+        _settings.Ftp.Host = _txtFtpHost.Text.Trim();
+        _settings.Ftp.Username = _txtFtpUser.Text.Trim();
+        _settings.Ftp.Password = _txtFtpPass.Text;
+        _settings.Ftp.RemoteBaseDir = _txtRemoteDir.Text.Trim();
+        _settings.Ftp.UseSsl = _chkUseSsl.Checked;
+
+        _settings.BaseUrl = _txtBaseUrl.Text.Trim().TrimEnd('/');
+        SecureConfig.Save(_settings);
+        MessageBox.Show(this, L("msg_saved"), L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private async void BtnTestGitHub_Click(object? sender, EventArgs e)
+    {
+        var token = _txtGitHubToken.Text.Trim();
+        var repoParts = _txtGitHubRepo.Text.Trim().Split('/');
+        if (repoParts.Length < 2 || string.IsNullOrEmpty(token))
+        {
+            MessageBox.Show(this, L("msg_gh_fail"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var testSettings = new GitHubSettings { Token = token, Owner = repoParts[0].Trim(), Repo = repoParts[1].Trim() };
+        _btnTestGitHub.Enabled = false;
+        try
+        {
+            var ok = await GitHubUploader.TestConnectionAsync(testSettings);
+            MessageBox.Show(this, ok ? L("msg_gh_ok") : L("msg_gh_fail"),
+                L("msg_info"), MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        }
+        catch
+        {
+            MessageBox.Show(this, L("msg_gh_fail"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _btnTestGitHub.Enabled = true;
+        }
+    }
+
+    private static readonly System.Net.Http.HttpClient _checkHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+
+    private async Task WaitUntilLiveAsync(string url)
+    {
+        var deadline = DateTime.UtcNow.AddMinutes(3);
+        int attempt = 0;
+        while (DateTime.UtcNow < deadline)
+        {
+            attempt++;
+            try
+            {
+                var resp = await _checkHttp.GetAsync(url);
+                if (resp.IsSuccessStatusCode) return;
+            }
+            catch { }
+            int waited = attempt * 5;
+            SetBusy(true, $"⏳  Chờ GitHub Pages deploy... ({waited}s)");
+            await Task.Delay(5000);
+        }
+        // Timeout — cứ tiếp tục, link có thể sắp live
+    }
+
+    private async void TxtTargetUrl_Leave(object? sender, EventArgs e)
+    {
+        var url = _txtTargetUrl.Text.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return;
+
+        // Chỉ fetch nếu các ô còn trống
+        if (!string.IsNullOrWhiteSpace(_txtTitle.Text) &&
+            !string.IsNullOrWhiteSpace(_txtImageSource.Text))
+            return;
+
+        _lblStatus.Text = "⏳  Đang lấy thông tin từ URL...";
+        _btnCreate.Enabled = false;
+        try
+        {
+            var og = await OgFetcher.FetchAsync(url);
+            if (string.IsNullOrWhiteSpace(_txtTitle.Text) && !string.IsNullOrEmpty(og.Title))
+                _txtTitle.Text = og.Title;
+            if (string.IsNullOrWhiteSpace(_txtDescription.Text) && !string.IsNullOrEmpty(og.Description))
+                _txtDescription.Text = og.Description;
+            if (string.IsNullOrWhiteSpace(_txtImageSource.Text) && !string.IsNullOrEmpty(og.ImageUrl))
+                _txtImageSource.Text = og.ImageUrl;
+            _lblStatus.Text = "✅  Đã lấy thông tin tự động.";
+        }
+        catch
+        {
+            _lblStatus.Text = L("status_ready");
+        }
+        finally
+        {
+            _btnCreate.Enabled = true;
+        }
+    }
+
+    private void BtnBrowseImage_Click(object? sender, EventArgs e)
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Filter = "Images|*.jpg;*.jpeg;*.png;*.webp;*.bmp",
+            Title = L("btn_browse"),
+        };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+            _txtImageSource.Text = dlg.FileName;
+    }
+
+    private async void BtnCreate_Click(object? sender, EventArgs e)
+    {
+        var targetUrl = _txtTargetUrl.Text.Trim();
+        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            MessageBox.Show(this, L("msg_url_invalid"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        bool hasConfig = _settings.UseGitHub
+            ? (!string.IsNullOrWhiteSpace(_settings.GitHub.Token) && !string.IsNullOrWhiteSpace(_settings.GitHub.Owner))
+            : (!string.IsNullOrWhiteSpace(_settings.Ftp.Host));
+        if (!hasConfig || string.IsNullOrWhiteSpace(_settings.BaseUrl))
+        {
+            MessageBox.Show(this, L("msg_no_ftp"), L("msg_no_ftp_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var slug = _txtSlug.Text.Trim();
+        slug = Regex.Replace(slug, "[^a-zA-Z0-9_-]", "");
+        if (slug == "") slug = RandomSlug();
+        if (_store.SlugExists(slug))
+        {
+            MessageBox.Show(this, L("msg_slug_exists"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        SetBusy(true, L("status_img"));
+        var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_" + slug);
+        try
+        {
+            string imageFileName = "";
+            int imgW = 0, imgH = 0;
+            var imageSource = _txtImageSource.Text.Trim();
+            if (imageSource != "")
+            {
+                try
+                {
+                    var fetched = await ImageFetcher.FetchAsync(imageSource, tempDir, slug);
+                    imageFileName = fetched.FileName;
+                    imgW = fetched.Width;
+                    imgH = fetched.Height;
+                }
+                catch
+                {
+                    // Ảnh không tải được (hotlink protection, 404,...) → tiếp tục không có ảnh
+                    _lblStatus.Text = "⚠️  Không tải được ảnh, tạo link không có thumbnail...";
+                    await Task.Delay(800);
+                }
+            }
+
+            var entry = new LinkEntry
+            {
+                Slug = slug,
+                TargetUrl = targetUrl,
+                Title = _txtTitle.Text.Trim() is { Length: > 0 } t ? t : targetUrl,
+                Description = _txtDescription.Text.Trim(),
+                ImageUrl = imageFileName,
+                PublicLink = $"{_settings.BaseUrl.TrimEnd('/')}/{slug}/",
+                Created = DateTime.Now,
+            };
+
+            var html = HtmlGenerator.BuildLandingHtml(entry, imageFileName, imgW, imgH);
+            var htmlPath = Path.Combine(tempDir, "index.html");
+            Directory.CreateDirectory(tempDir);
+            await File.WriteAllTextAsync(htmlPath, html);
+
+            if (_settings.UseGitHub)
+            {
+                SetBusy(true, L("status_upload_gh"));
+                await GitHubUploader.UploadFileAsync(_settings.GitHub, $"{slug}/index.html", htmlPath);
+                if (imageFileName != "")
+                    await GitHubUploader.UploadFileAsync(_settings.GitHub, $"{slug}/{imageFileName}", Path.Combine(tempDir, imageFileName));
+            }
+            else
+            {
+                SetBusy(true, L("status_upload"));
+                await FtpUploader.EnsureDirectoryAsync(_settings.Ftp, slug);
+                await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/index.html", htmlPath);
+                if (imageFileName != "")
+                    await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/{imageFileName}", Path.Combine(tempDir, imageFileName));
+            }
+
+            _store.Add(entry);
+            ReloadHistory();
+
+            // Nếu dùng GitHub Pages, chờ URL live trước khi copy
+            if (_settings.UseGitHub)
+                await WaitUntilLiveAsync(entry.PublicLink);
+
+            try { Invoke(() => Clipboard.SetText(entry.PublicLink)); } catch { }
+            SetBusy(false, L("status_done") + entry.PublicLink);
+            ClearInputs();
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, L("status_error"));
+            MessageBox.Show(this, "Error: " + ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private async Task DeleteSelectedAsync()
+    {
+        var slug = GetSelectedSlug();
+        if (slug == null) return;
+        if (MessageBox.Show(this, string.Format(L("confirm_delete"), slug), L("confirm_title"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        SetBusy(true, L("status_deleting"));
+        try
+        {
+            var entries = _store.Load();
+            var entry = entries.FirstOrDefault(x => x.Slug == slug);
+            var files = new List<string> { "index.html" };
+            if (entry != null && !string.IsNullOrEmpty(entry.ImageUrl)) files.Add(entry.ImageUrl);
+            if (_settings.UseGitHub)
+                await GitHubUploader.DeleteDirectoryBestEffortAsync(_settings.GitHub, slug, files);
+            else
+                await FtpUploader.DeleteDirectoryBestEffortAsync(_settings.Ftp, slug, files);
+            _store.Remove(slug);
+            ReloadHistory();
+            SetBusy(false, L("status_deleted"));
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, L("status_del_err"));
+            MessageBox.Show(this, "Error: " + ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private string? GetSelectedSlug()
+    {
+        if (_grid.SelectedRows.Count == 0) return null;
+        return _grid.SelectedRows[0].Cells["Slug"].Value?.ToString();
+    }
+
+    private void WithSelected(Action<LinkEntry> action)
+    {
+        var slug = GetSelectedSlug();
+        if (slug == null) return;
+        var entry = _store.Load().FirstOrDefault(x => x.Slug == slug);
+        if (entry != null) action(entry);
+    }
+
+    private void ReloadHistory()
+    {
+        _grid.Rows.Clear();
+        foreach (var e in _store.Load())
+            _grid.Rows.Add(e.Slug, e.PublicLink, e.TargetUrl, e.Created.ToString("yyyy-MM-dd HH:mm"));
+    }
+
+    private void ClearInputs()
+    {
+        _txtTargetUrl.Text = "";
+        _txtTitle.Text = "";
+        _txtDescription.Text = "";
+        _txtImageSource.Text = "";
+        _txtSlug.Text = "";
+    }
+
+    private void SetBusy(bool busy, string status)
+    {
+        _progress.Visible = busy;
+        _btnCreate.Enabled = !busy;
+        _lblStatus.Text = status;
+    }
+
+    private static void OpenUrl(string url) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+
+    private static string RandomSlug()
+    {
+        const string chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+        return new string(Enumerable.Range(0, 6).Select(_ => chars[Random.Shared.Next(chars.Length)]).ToArray());
+    }
+}
