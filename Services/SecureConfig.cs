@@ -12,6 +12,8 @@ public class AppSettings
     public GitHubSettings GitHub { get; set; } = new();
     public string EncryptedGitHubToken { get; set; } = "";
     public bool UseGitHub { get; set; } = false;
+    // null = first run (will default to true), false = user explicitly disabled
+    public bool? StartWithWindows { get; set; } = null;
 }
 
 /// <summary>
@@ -87,6 +89,7 @@ public static class SecureConfig
                 BasePath = settings.GitHub.BasePath,
                 Token = "",
             },
+            StartWithWindows = settings.StartWithWindows,
         };
 
         if (!string.IsNullOrEmpty(settings.Ftp.Password))

@@ -62,6 +62,7 @@ public class MainForm : Form
             ["status_ready"] = "✅  Sẵn sàng tạo link.",
             ["settings_title"] = "⚙️  Cấu hình Upload",
             ["settings_sub"] = "Chọn phương thức upload: GitHub Pages (miễn phí) hoặc FTP. Thông tin được mã hoá bằng DPAPI.",
+            ["field_startup"] = "  Khởi động cùng Windows",
             ["field_use_github"] = "  Dùng GitHub Pages (thay vì FTP)",
             ["gh_section"] = "— GitHub Pages —",
             ["field_gh_token"] = "GitHub Token (PAT)",
@@ -129,6 +130,7 @@ public class MainForm : Form
             ["status_ready"] = "✅  Ready to create link.",
             ["settings_title"] = "⚙️  Upload Configuration",
             ["settings_sub"] = "Choose upload method: GitHub Pages (free) or FTP. Credentials are encrypted with DPAPI.",
+            ["field_startup"] = "  Start with Windows",
             ["field_use_github"] = "  Use GitHub Pages (instead of FTP)",
             ["gh_section"] = "— GitHub Pages —",
             ["field_gh_token"] = "GitHub Token (PAT)",
@@ -186,6 +188,7 @@ public class MainForm : Form
     // ---- Tray ----
     private readonly NotifyIcon _trayIcon = new();
     private bool _forceClose;
+    private ToolStripMenuItem? _trayMenuStartup;
 
     // ---- Controls (reused across rebuilds) ----
     private readonly Guna2TextBox _txtTargetUrl = new();
@@ -200,6 +203,7 @@ public class MainForm : Form
     private readonly Guna2TextBox _txtBaseUrl = new();
     private readonly Guna2CheckBox _chkUseSsl = new();
     private readonly Guna2CheckBox _chkUseGitHub = new();
+    private readonly Guna2CheckBox _chkStartWithWindows = new();
     private readonly Guna2TextBox _txtGitHubToken = new();
     private readonly Guna2TextBox _txtGitHubRepo = new();
     private readonly Guna2Button _btnCreate = new();
@@ -244,6 +248,15 @@ public class MainForm : Form
         ReloadHistory();
         SelectPage(0);
         InitTrayIcon();
+
+        // First run: auto-enable startup with Windows
+        if (_settings.StartWithWindows == null)
+        {
+            _settings.StartWithWindows = true;
+            StartupService.SetEnabled(true);
+            SecureConfig.Save(_settings);
+        }
+
         _ = StartupUpdateCheckAsync();
     }
 
@@ -262,11 +275,27 @@ public class MainForm : Form
         var miCheck = new ToolStripMenuItem("Check for Updates...");
         miCheck.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
 
+        var miStartup = new ToolStripMenuItem("Start with Windows")
+        {
+            CheckOnClick = true,
+            Checked = _settings.StartWithWindows == true,
+        };
+        miStartup.CheckedChanged += (_, _) =>
+        {
+            _settings.StartWithWindows = miStartup.Checked;
+            StartupService.SetEnabled(miStartup.Checked);
+            SecureConfig.Save(_settings);
+            // Sync checkbox in Settings page
+            _chkStartWithWindows.Checked = miStartup.Checked;
+        };
+        _trayMenuStartup = miStartup;
+
         var miExit = new ToolStripMenuItem("Exit");
         miExit.Click += (_, _) => { _forceClose = true; _trayIcon.Visible = false; Application.Exit(); };
 
         menu.Items.Add(miOpen);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(miStartup);
         menu.Items.Add(miCheck);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(miExit);
@@ -726,6 +755,18 @@ public class MainForm : Form
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
 
         AddHeader(layout, L("settings_title"), L("settings_sub"));
+
+        // Start with Windows checkbox
+        _chkStartWithWindows.Text = L("field_startup");
+        _chkStartWithWindows.CheckedState.FillColor = C_Accent;
+        _chkStartWithWindows.ForeColor = C_Text;
+        _chkStartWithWindows.Font = new Font("Segoe UI", 10F);
+        _chkStartWithWindows.Dock = DockStyle.Fill;
+        int startupRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, startupRow);
+        layout.Controls.Add(_chkStartWithWindows, 1, startupRow);
 
         // Use GitHub checkbox
         _chkUseGitHub.Text = L("field_use_github");
@@ -1302,6 +1343,9 @@ public class MainForm : Form
 
     private void LoadSettingsIntoUi()
     {
+        _chkStartWithWindows.Checked = _settings.StartWithWindows == true;
+        if (_trayMenuStartup != null)
+            _trayMenuStartup.Checked = _settings.StartWithWindows == true;
         _chkUseGitHub.Checked = _settings.UseGitHub;
         _txtGitHubToken.Text = _settings.GitHub.Token;
         _txtGitHubRepo.Text = string.IsNullOrEmpty(_settings.GitHub.Owner)
@@ -1319,6 +1363,15 @@ public class MainForm : Form
 
     private void BtnSaveSettings_Click(object? sender, EventArgs e)
     {
+        bool startupChanged = _settings.StartWithWindows != _chkStartWithWindows.Checked;
+        _settings.StartWithWindows = _chkStartWithWindows.Checked;
+        if (startupChanged)
+        {
+            StartupService.SetEnabled(_chkStartWithWindows.Checked);
+            if (_trayMenuStartup != null)
+                _trayMenuStartup.Checked = _chkStartWithWindows.Checked;
+        }
+
         _settings.UseGitHub = _chkUseGitHub.Checked;
 
         // GitHub
