@@ -14,6 +14,8 @@ public class AppSettings
     public string EncryptedFbAppToken { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore]
     public string FbAppToken { get; set; } = "";
+    public string AnalyticsId { get; set; } = "";
+    public DateTime? GitHubTokenExpiry { get; set; }
     public bool UseGitHub { get; set; } = false;
     // null = first run (will default to true), false = user explicitly disabled
     public bool? StartWithWindows { get; set; } = null;
@@ -98,6 +100,8 @@ public static class SecureConfig
         var toSave = new AppSettings
         {
             BaseUrl = settings.BaseUrl,
+            AnalyticsId = settings.AnalyticsId,
+            GitHubTokenExpiry = settings.GitHubTokenExpiry,
             UseGitHub = settings.UseGitHub,
             Ftp = new FtpSettings
             {

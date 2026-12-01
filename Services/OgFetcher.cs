@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 
@@ -20,20 +21,45 @@ public static class OgFetcher
 
     public static async Task<OgData> FetchAsync(string url)
     {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var inputUri) ||
+            (inputUri.Scheme != Uri.UriSchemeHttp && inputUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("URL must use http:// or https://.", nameof(url));
+        }
+
         var fetchUrl = NormalizeFetchUrl(url);
         var html = await Http.GetStringAsync(fetchUrl);
 
         var title = GetMeta(html, "og:title") ?? GetTitle(html) ?? "";
         var description = GetMeta(html, "og:description") ?? GetMeta(html, "description") ?? "";
-        var image = GetMeta(html, "og:image") ?? GetMeta(html, "og:image:secure_url") ?? "";
+        var image = HtmlDecode(GetMeta(html, "og:image") ?? GetMeta(html, "og:image:secure_url") ?? "");
 
-        if (!string.IsNullOrEmpty(image) && !image.StartsWith("http"))
+        if (!string.IsNullOrEmpty(image))
         {
-            var baseUri = new Uri(url);
-            image = new Uri(baseUri, image).ToString();
+            if (Uri.TryCreate(image, UriKind.Absolute, out var absImg) &&
+                (absImg.Scheme == Uri.UriSchemeHttp || absImg.Scheme == Uri.UriSchemeHttps))
+            {
+                image = absImg.ToString();
+            }
+            else if (Uri.TryCreate(fetchUrl, UriKind.Absolute, out var baseUri) &&
+                     Uri.TryCreate(baseUri, image, out var relImg) &&
+                     (relImg.Scheme == Uri.UriSchemeHttp || relImg.Scheme == Uri.UriSchemeHttps))
+            {
+                image = relImg.ToString();
+            }
+            else
+            {
+                image = "";
+            }
         }
 
-        return new OgData(HtmlDecode(title), HtmlDecode(description), image.Trim());
+        var ytId = ExtractYouTubeId(url);
+        if (!string.IsNullOrEmpty(ytId))
+        {
+            image = $"https://img.youtube.com/vi/{ytId}/maxresdefault.jpg";
+        }
+
+        return new OgData(HtmlDecode(title), HtmlDecode(description), image);
     }
 
     private static string? GetMeta(string html, string property)
@@ -67,22 +93,43 @@ public static class OgFetcher
         return m.Success ? m.Groups[1].Value : null;
     }
 
+    private static string? ExtractYouTubeId(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return null;
+
+        var host = uri.Host.ToLowerInvariant();
+        if (host == "youtu.be" || host == "www.youtu.be")
+        {
+            var seg = uri.AbsolutePath.Trim('/').Split('/')[0];
+            var m = Regex.Match(seg, @"^([a-zA-Z0-9_-]{11})$");
+            return m.Success ? m.Groups[1].Value : null;
+        }
+        if (host == "youtube.com" || host.EndsWith(".youtube.com", StringComparison.Ordinal))
+        {
+            var m = Regex.Match(uri.Query, @"[?&]v=([a-zA-Z0-9_-]{11})(?:&|$)");
+            if (m.Success) return m.Groups[1].Value;
+            m = Regex.Match(uri.AbsolutePath, @"^/(?:shorts|embed)/([a-zA-Z0-9_-]{11})(?:/|$)");
+            if (m.Success) return m.Groups[1].Value;
+        }
+        return null;
+    }
+
     private static string NormalizeFetchUrl(string url)
     {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
-            (uri.Host.Equals("x.com", StringComparison.OrdinalIgnoreCase) ||
-             uri.Host.Equals("www.x.com", StringComparison.OrdinalIgnoreCase) ||
-             uri.Host.Equals("twitter.com", StringComparison.OrdinalIgnoreCase) ||
-             uri.Host.Equals("www.twitter.com", StringComparison.OrdinalIgnoreCase)))
-        {
-            var builder = new UriBuilder(uri) { Host = "fxtwitter.com" };
-            return builder.Uri.ToString();
-        }
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return url;
+        var host = uri.Host.ToLowerInvariant();
+        if (host is "x.com" or "www.x.com" or "twitter.com" or "www.twitter.com")
+            return new UriBuilder(uri) { Host = "fxtwitter.com" }.Uri.ToString();
+        if (host is "tiktok.com" or "www.tiktok.com" or "vm.tiktok.com")
+            return new UriBuilder(uri) { Host = "vxtiktok.com" }.Uri.ToString();
+        if (host is "threads.net" or "www.threads.net" or "threads.com" or "www.threads.com")
+            return new UriBuilder(uri) { Host = "vxthreads.net" }.Uri.ToString();
+        if (host is "instagram.com" or "www.instagram.com")
+            return new UriBuilder(uri) { Host = "ddinstagram.com" }.Uri.ToString();
         return url;
     }
 
-    private static string HtmlDecode(string s) => s
-        .Replace("&amp;", "&").Replace("&lt;", "<").Replace("&gt;", ">")
-        .Replace("&quot;", "\"").Replace("&#39;", "'").Replace("&apos;", "'")
-        .Trim();
+    private static string HtmlDecode(string s) => WebUtility.HtmlDecode(s ?? "").Trim();
 }

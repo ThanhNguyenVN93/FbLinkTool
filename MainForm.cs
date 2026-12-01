@@ -10,7 +10,13 @@ public class MainForm : Form
 {
     [DllImport("user32.dll")]
     private static extern int SendMessage(IntPtr hWnd, int wMsg, bool wParam, int lParam);
+    [DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, int fsModifiers, int vk);
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     private const int WM_SETREDRAW = 0x000B;
+    private const int WM_HOTKEY = 0x0312;
+    private const int HOTKEY_ID = 9001;
 
     // ---- State ----
     private bool _isDark;
@@ -200,6 +206,13 @@ public class MainForm : Form
     private readonly Guna2TextBox _txtDescription = new();
     private readonly Guna2TextBox _txtImageSource = new();
     private readonly Guna2TextBox _txtSlug = new();
+    private readonly Guna2TextBox _txtUtmCampaign = new();
+    private readonly Guna2CheckBox _chkExpiry = new();
+    private readonly DateTimePicker _dtpExpiry = new();
+    private readonly ComboBox _cmbDelay = new();
+    private readonly Guna2CheckBox _chkCleanUrl = new();
+    private readonly Guna2TextBox _txtHistorySearch = new();
+    private string? _editingSlug;
     private readonly Guna2TextBox _txtFtpHost = new();
     private readonly Guna2TextBox _txtFtpUser = new();
     private readonly Guna2TextBox _txtFtpPass = new();
@@ -210,12 +223,16 @@ public class MainForm : Form
     private readonly Guna2CheckBox _chkStartWithWindows = new();
     private readonly Guna2TextBox _txtGitHubToken = new();
     private readonly Guna2TextBox _txtGitHubRepo = new();
+    private readonly Guna2CheckBox _chkGhExpiry = new();
+    private readonly DateTimePicker _dtpGhExpiry = new();
     private readonly Guna2TextBox _txtFbAppToken = new();
+    private readonly Guna2TextBox _txtAnalyticsId = new();
     private readonly PictureBox _picPreview = new();
     private readonly Label _lblPreviewDomain = new();
     private readonly Label _lblPreviewTitle = new();
     private readonly Label _lblPreviewDesc = new();
     private readonly Guna2Button _btnCreate = new();
+    private readonly Guna2Button _btnBulk = new();
     private readonly Guna2Button _btnSaveSettings = new();
     private readonly Guna2Button _btnTestGitHub = new();
     private readonly Guna2DataGridView _grid = new();
@@ -267,6 +284,7 @@ public class MainForm : Form
         }
 
         _ = StartupUpdateCheckAsync();
+        CheckGitHubTokenExpiry();
     }
 
     private void InitTrayIcon()
@@ -382,7 +400,41 @@ public class MainForm : Form
         }
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        UnregisterHotKey(Handle, HOTKEY_ID);
         base.OnFormClosing(e);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        // Ctrl + Shift + L (MOD_CONTROL = 2, MOD_SHIFT = 4)
+        RegisterHotKey(Handle, HOTKEY_ID, 2 | 4, (int)Keys.L);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_ID)
+        {
+            Show();
+            WindowState = FormWindowState.Normal;
+            Activate();
+            SelectPage(0);
+            try
+            {
+                if (string.IsNullOrWhiteSpace(_txtTargetUrl.Text) && Clipboard.ContainsText())
+                {
+                    var clip = Clipboard.GetText().Trim();
+                    if (clip.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        clip.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _txtTargetUrl.Text = clip;
+                        TxtTargetUrl_Leave(null, EventArgs.Empty);
+                    }
+                }
+            }
+            catch { }
+        }
+        base.WndProc(ref m);
     }
 
     // =========================================================
@@ -696,8 +748,47 @@ public class MainForm : Form
         AddFieldRow(layout, L("field_image"), _txtImageSource, btnBrowse);
 
         StyleSecondaryButton(btnRandom, L("btn_random"));
-        btnRandom.Click += (_, _) => _txtSlug.Text = RandomSlug();
+        btnRandom.Click += (_, _) => _txtSlug.Text = !string.IsNullOrWhiteSpace(_txtTitle.Text) ? Slugify(_txtTitle.Text) : RandomSlug();
         AddFieldRow(layout, L("field_slug"), _txtSlug, btnRandom);
+
+        _txtUtmCampaign.PlaceholderText = _lang == "vi" ? "Tùy chọn: tên chiến dịch (utm_campaign)" : "Optional: campaign name (utm_campaign)";
+        AddFieldRow(layout, "UTM Campaign", _txtUtmCampaign);
+
+        // Expiry row
+        int expRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var expFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 6, 0, 6) };
+        _chkExpiry.Text = _lang == "vi" ? "  Hết hạn sau ngày:" : "  Expires after:";
+        _chkExpiry.CheckedState.FillColor = C_Accent;
+        _chkExpiry.ForeColor = C_Text;
+        _chkExpiry.Font = new Font("Segoe UI", 9.5F);
+        _chkExpiry.AutoSize = true;
+        _dtpExpiry.Format = DateTimePickerFormat.Short;
+        _dtpExpiry.Width = 130;
+        _dtpExpiry.Enabled = _chkExpiry.Checked;
+        expFlow.Controls.Add(_chkExpiry);
+        expFlow.Controls.Add(_dtpExpiry);
+
+        _cmbDelay.DropDownStyle = ComboBoxStyle.DropDownList;
+        _cmbDelay.Items.AddRange(new object[] { "0s", "1s", "3s" });
+        _cmbDelay.SelectedIndex = 1;
+        _cmbDelay.Width = 65;
+        _cmbDelay.Margin = new Padding(16, 0, 0, 0);
+        expFlow.Controls.Add(new Label { Text = "Delay:", AutoSize = true, ForeColor = C_TextSec, Margin = new Padding(16, 4, 4, 0) });
+        expFlow.Controls.Add(_cmbDelay);
+
+        _chkCleanUrl.Text = _lang == "vi" ? "  Sạch URL" : "  Clean URL";
+        _chkCleanUrl.Checked = true;
+        _chkCleanUrl.CheckedState.FillColor = C_Accent;
+        _chkCleanUrl.ForeColor = C_Text;
+        _chkCleanUrl.Font = new Font("Segoe UI", 9.5F);
+        _chkCleanUrl.AutoSize = true;
+        _chkCleanUrl.Margin = new Padding(14, 2, 0, 0);
+        expFlow.Controls.Add(_chkCleanUrl);
+
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, expRow);
+        layout.Controls.Add(expFlow, 1, expRow);
 
         // Action button
         int actionRow = layout.RowCount;
@@ -705,9 +796,14 @@ public class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 22, 0, 0) };
         StylePrimaryButton(_btnCreate, L("btn_create"));
-        _btnCreate.Width = 260;
+        _btnCreate.Width = 220;
         _btnCreate.Height = 46;
+        StyleSecondaryButton(_btnBulk, _lang == "vi" ? "📦  Tạo hàng loạt" : "📦  Bulk Create");
+        _btnBulk.Height = 46;
+        _btnBulk.Width = 170;
+        _btnBulk.Margin = new Padding(10, 0, 0, 0);
         actionWrap.Controls.Add(_btnCreate);
+        actionWrap.Controls.Add(_btnBulk);
         layout.Controls.Add(actionWrap, 1, actionRow);
         layout.SetColumnSpan(actionWrap, 2);
 
@@ -849,6 +945,25 @@ public class MainForm : Form
         AddFieldRow(layout, L("field_gh_token"), _txtGitHubToken);
         AddFieldRow(layout, L("field_gh_repo"), _txtGitHubRepo);
 
+        // GitHub Token Expiry reminder
+        int ghExpRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var ghExpFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 4, 0, 4) };
+        _chkGhExpiry.Text = _lang == "vi" ? "  Nhắc hết hạn Token:" : "  Token expiry reminder:";
+        _chkGhExpiry.CheckedState.FillColor = C_Accent;
+        _chkGhExpiry.ForeColor = C_Text;
+        _chkGhExpiry.Font = new Font("Segoe UI", 9.5F);
+        _chkGhExpiry.AutoSize = true;
+        _dtpGhExpiry.Format = DateTimePickerFormat.Short;
+        _dtpGhExpiry.Width = 130;
+        _dtpGhExpiry.Enabled = false;
+        _chkGhExpiry.CheckedChanged += (_, _) => _dtpGhExpiry.Enabled = _chkGhExpiry.Checked;
+        ghExpFlow.Controls.Add(_chkGhExpiry);
+        ghExpFlow.Controls.Add(_dtpGhExpiry);
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, ghExpRow);
+        layout.Controls.Add(ghExpFlow, 1, ghExpRow);
+
         // Test GitHub button
         int testRow = layout.RowCount;
         layout.RowCount++;
@@ -883,6 +998,8 @@ public class MainForm : Form
         _txtFbAppToken.UseSystemPasswordChar = true;
         _txtFbAppToken.PlaceholderText = "AppID|AppSecret";
         AddFieldRow(layout, L("field_fb_token"), _txtFbAppToken);
+        _txtAnalyticsId.PlaceholderText = "G-XXXXXXXXXX";
+        AddFieldRow(layout, "Google Analytics ID", _txtAnalyticsId);
 
         int btnRow = layout.RowCount;
         layout.RowCount++;
@@ -975,21 +1092,55 @@ public class MainForm : Form
         container.Controls.Add(headerPanel, 0, 0);
 
         var toolbar = new FlowLayoutPanel { AutoSize = true, Margin = new Padding(0, 0, 0, 16) };
+        _txtHistorySearch.PlaceholderText = _lang == "vi" ? "🔍 Tìm slug, URL..." : "🔍 Search slug, URL...";
+        _txtHistorySearch.Width = 190;
+        StyleTextBox(_txtHistorySearch);
+        _txtHistorySearch.Height = 38;
+        _txtHistorySearch.Margin = new Padding(0, 0, 10, 0);
         var btnCopy = new Guna2Button();
+        var btnEdit = new Guna2Button();
         var btnOpen = new Guna2Button();
         var btnDebug = new Guna2Button();
+        var btnQr = new Guna2Button();
+        var btnCheck = new Guna2Button();
+        var btnBio = new Guna2Button();
+        var btnCleanup = new Guna2Button();
+        var btnExport = new Guna2Button();
+        var btnImport = new Guna2Button();
         var btnDel = new Guna2Button();
         StyleSecondaryButton(btnCopy, L("btn_copy"));
+        StyleSecondaryButton(btnEdit, _lang == "vi" ? "✏️  Sửa" : "✏️  Edit");
         StyleSecondaryButton(btnOpen, L("btn_open"));
         StyleSecondaryButton(btnDebug, L("btn_debug"));
+        StyleSecondaryButton(btnQr, "📱 QR");
+        StyleSecondaryButton(btnCheck, "🩺 Check");
+        StyleSecondaryButton(btnBio, "🌳 Bio");
+        StyleSecondaryButton(btnCleanup, _lang == "vi" ? "🧹 Dọn" : "🧹 Clean");
+        StyleSecondaryButton(btnExport, "Export");
+        StyleSecondaryButton(btnImport, "Import");
         StyleDangerButton(btnDel, L("btn_delete"));
         btnCopy.Click += (_, _) => WithSelected(e => { Clipboard.SetText(e.PublicLink); _lblStatus.Text = L("status_copied"); });
+        btnEdit.Click += (_, _) => WithSelected(LoadEntryForEdit);
         btnOpen.Click += (_, _) => WithSelected(e => OpenUrl(e.PublicLink));
         btnDebug.Click += (_, _) => WithSelected(e => OpenUrl("https://developers.facebook.com/tools/debug/?q=" + Uri.EscapeDataString(e.PublicLink)));
+        btnQr.Click += (_, _) => WithSelected(ShowQrDialog);
+        btnCheck.Click += async (_, _) => await CheckSelectedHealthAsync();
+        btnBio.Click += async (_, _) => await CreateBioPageAsync();
+        btnCleanup.Click += async (_, _) => await CleanupExpiredAsync();
+        btnExport.Click += (_, _) => ExportHistory();
+        btnImport.Click += (_, _) => ImportHistory();
         btnDel.Click += async (_, _) => await DeleteSelectedAsync();
+        toolbar.Controls.Add(_txtHistorySearch);
         toolbar.Controls.Add(btnCopy);
+        toolbar.Controls.Add(btnEdit);
         toolbar.Controls.Add(btnOpen);
         toolbar.Controls.Add(btnDebug);
+        toolbar.Controls.Add(btnQr);
+        toolbar.Controls.Add(btnCheck);
+        toolbar.Controls.Add(btnBio);
+        toolbar.Controls.Add(btnCleanup);
+        toolbar.Controls.Add(btnExport);
+        toolbar.Controls.Add(btnImport);
         toolbar.Controls.Add(btnDel);
         container.Controls.Add(toolbar, 0, 1);
 
@@ -1021,13 +1172,15 @@ public class MainForm : Form
         if (_grid.Columns.Count == 0)
         {
             _grid.Columns.Add("Slug", L("col_slug"));
+            _grid.Columns.Add("Tag", "Tag");
             _grid.Columns.Add("PublicLink", L("col_link"));
             _grid.Columns.Add("TargetUrl", L("col_target"));
             _grid.Columns.Add("Created", L("col_date"));
-            _grid.Columns["Slug"].FillWeight = 15;
-            _grid.Columns["PublicLink"].FillWeight = 30;
-            _grid.Columns["TargetUrl"].FillWeight = 40;
-            _grid.Columns["Created"].FillWeight = 15;
+            _grid.Columns["Slug"].FillWeight = 14;
+            _grid.Columns["Tag"].FillWeight = 12;
+            _grid.Columns["PublicLink"].FillWeight = 28;
+            _grid.Columns["TargetUrl"].FillWeight = 32;
+            _grid.Columns["Created"].FillWeight = 14;
         }
         else
         {
@@ -1398,6 +1551,8 @@ public class MainForm : Form
         if (_eventsAttached) return;
         _eventsAttached = true;
         _btnCreate.Click += BtnCreate_Click;
+        _btnBulk.Click += async (_, _) => await BulkCreateAsync();
+        _chkExpiry.CheckedChanged += (_, _) => _dtpExpiry.Enabled = _chkExpiry.Checked;
         _btnSaveSettings.Click += BtnSaveSettings_Click;
         _btnTestGitHub.Click += BtnTestGitHub_Click;
         _txtTargetUrl.Leave += TxtTargetUrl_Leave;
@@ -1405,6 +1560,7 @@ public class MainForm : Form
         _txtTitle.TextChanged += (_, _) => UpdatePreview();
         _txtDescription.TextChanged += (_, _) => UpdatePreview();
         _txtImageSource.TextChanged += (_, _) => UpdatePreview();
+        _txtHistorySearch.TextChanged += (_, _) => ReloadHistory();
     }
 
     // =========================================================
@@ -1430,6 +1586,10 @@ public class MainForm : Form
         _chkUseSsl.Checked = _settings.Ftp.UseSsl;
         _txtBaseUrl.Text = _settings.BaseUrl;
         _txtFbAppToken.Text = _settings.FbAppToken;
+        _txtAnalyticsId.Text = _settings.AnalyticsId;
+        _chkGhExpiry.Checked = _settings.GitHubTokenExpiry.HasValue;
+        if (_settings.GitHubTokenExpiry.HasValue)
+            _dtpGhExpiry.Value = _settings.GitHubTokenExpiry.Value;
     }
 
     private void BtnSaveSettings_Click(object? sender, EventArgs e)
@@ -1464,6 +1624,8 @@ public class MainForm : Form
 
         _settings.BaseUrl = _txtBaseUrl.Text.Trim().TrimEnd('/');
         _settings.FbAppToken = _txtFbAppToken.Text.Trim();
+        _settings.AnalyticsId = _txtAnalyticsId.Text.Trim();
+        _settings.GitHubTokenExpiry = _chkGhExpiry.Checked ? _dtpGhExpiry.Value.Date : null;
         SecureConfig.Save(_settings);
         MessageBox.Show(this, L("msg_saved"), L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -1563,19 +1725,24 @@ public class MainForm : Form
             _txtImageSource.Text = dlg.FileName;
     }
 
+    private bool HasValidUploadConfig()
+    {
+        bool hasConfig = _settings.UseGitHub
+            ? (!string.IsNullOrWhiteSpace(_settings.GitHub.Token) && !string.IsNullOrWhiteSpace(_settings.GitHub.Owner))
+            : (!string.IsNullOrWhiteSpace(_settings.Ftp.Host));
+        return hasConfig && LinkStore.IsSafeHttpUrl(_settings.BaseUrl);
+    }
+
     private async void BtnCreate_Click(object? sender, EventArgs e)
     {
+        if (!_btnCreate.Enabled) return;
         var targetUrl = _txtTargetUrl.Text.Trim();
-        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (!LinkStore.IsSafeHttpUrl(targetUrl))
         {
             MessageBox.Show(this, L("msg_url_invalid"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        bool hasConfig = _settings.UseGitHub
-            ? (!string.IsNullOrWhiteSpace(_settings.GitHub.Token) && !string.IsNullOrWhiteSpace(_settings.GitHub.Owner))
-            : (!string.IsNullOrWhiteSpace(_settings.Ftp.Host));
-        if (!hasConfig || string.IsNullOrWhiteSpace(_settings.BaseUrl))
+        if (!HasValidUploadConfig())
         {
             MessageBox.Show(this, L("msg_no_ftp"), L("msg_no_ftp_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
@@ -1583,12 +1750,20 @@ public class MainForm : Form
 
         var slug = _txtSlug.Text.Trim();
         slug = Regex.Replace(slug, "[^a-zA-Z0-9_-]", "");
-        if (slug == "") slug = RandomSlug();
-        if (_store.SlugExists(slug))
+        if (slug == "")
+        {
+            do { slug = RandomSlug(); } while (_store.SlugExists(slug));
+        }
+        bool isEditing = !string.IsNullOrEmpty(_editingSlug) && _editingSlug.Equals(slug, StringComparison.OrdinalIgnoreCase);
+        if (!isEditing && _store.SlugExists(slug))
         {
             MessageBox.Show(this, L("msg_slug_exists"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        targetUrl = _chkCleanUrl.Checked ? CleanTrackingParams(targetUrl) : targetUrl;
+        targetUrl = AppendUtm(targetUrl, _txtUtmCampaign.Text.Trim());
+        DateTime? expiresAt = _chkExpiry.Checked ? _dtpExpiry.Value.Date.AddDays(1).AddSeconds(-1) : null;
+        int delaySec = _cmbDelay.SelectedIndex switch { 0 => 0, 2 => 3, _ => 1 };
 
         SetBusy(true, L("status_img"));
         var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_" + slug);
@@ -1622,10 +1797,22 @@ public class MainForm : Form
                 Description = _txtDescription.Text.Trim(),
                 ImageUrl = imageFileName,
                 PublicLink = $"{_settings.BaseUrl.TrimEnd('/')}/{slug}/",
+                Tag = DetectTag(targetUrl),
+                ExpiresAt = expiresAt,
                 Created = DateTime.Now,
             };
 
-            var html = HtmlGenerator.BuildLandingHtml(entry, imageFileName, imgW, imgH);
+            if (imageFileName == "")
+            {
+                var domain = Uri.TryCreate(_settings.BaseUrl, UriKind.Absolute, out var bu) ? bu.Host : "FB Link Tool";
+                var fallback = ImageFetcher.GenerateFallbackOgImage(entry.Title, domain, tempDir, slug);
+                imageFileName = fallback.FileName;
+                imgW = fallback.Width;
+                imgH = fallback.Height;
+                entry.ImageUrl = imageFileName;
+            }
+
+            var html = HtmlGenerator.BuildLandingHtml(entry, imageFileName, imgW, imgH, delaySec, expiresAt, _settings.AnalyticsId);
             var htmlPath = Path.Combine(tempDir, "index.html");
             Directory.CreateDirectory(tempDir);
             await File.WriteAllTextAsync(htmlPath, html);
@@ -1646,7 +1833,11 @@ public class MainForm : Form
                     await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/{imageFileName}", Path.Combine(tempDir, imageFileName));
             }
 
-            _store.Add(entry);
+            if (isEditing)
+                _store.Update(entry);
+            else
+                _store.Add(entry);
+            _editingSlug = null;
             ReloadHistory();
 
             // Nếu dùng GitHub Pages, chờ URL live trước khi copy
@@ -1684,13 +1875,16 @@ public class MainForm : Form
         try
         {
             var entries = _store.Load();
-            var entry = entries.FirstOrDefault(x => x.Slug == slug);
-            var files = new List<string> { "index.html" };
-            if (entry != null && !string.IsNullOrEmpty(entry.ImageUrl)) files.Add(entry.ImageUrl);
-            if (_settings.UseGitHub)
-                await GitHubUploader.DeleteDirectoryBestEffortAsync(_settings.GitHub, slug, files);
-            else
-                await FtpUploader.DeleteDirectoryBestEffortAsync(_settings.Ftp, slug, files);
+            var entry = entries.FirstOrDefault(x => x.Slug.Equals(slug, StringComparison.OrdinalIgnoreCase));
+            if (LinkStore.IsValidSlug(slug))
+            {
+                var files = new List<string> { "index.html" };
+                if (entry != null && LinkStore.IsSafeFileName(entry.ImageUrl)) files.Add(entry.ImageUrl);
+                if (_settings.UseGitHub)
+                    await GitHubUploader.DeleteDirectoryBestEffortAsync(_settings.GitHub, slug, files);
+                else
+                    await FtpUploader.DeleteDirectoryBestEffortAsync(_settings.Ftp, slug, files);
+            }
             _store.Remove(slug);
             ReloadHistory();
             SetBusy(false, L("status_deleted"));
@@ -1718,29 +1912,44 @@ public class MainForm : Form
 
     private void ReloadHistory()
     {
+        var q = _txtHistorySearch.Text.Trim();
         _grid.Rows.Clear();
         foreach (var e in _store.Load())
-            _grid.Rows.Add(e.Slug, e.PublicLink, e.TargetUrl, e.Created.ToString("yyyy-MM-dd HH:mm"));
+        {
+            if (!string.IsNullOrEmpty(q) &&
+                !e.Slug.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !e.Tag.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !e.PublicLink.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !e.TargetUrl.Contains(q, StringComparison.OrdinalIgnoreCase) &&
+                !e.Title.Contains(q, StringComparison.OrdinalIgnoreCase))
+                continue;
+            _grid.Rows.Add(e.Slug, e.Tag, e.PublicLink, e.TargetUrl, e.Created.ToString("yyyy-MM-dd HH:mm"));
+        }
     }
 
     private void ClearInputs()
     {
+        _editingSlug = null;
         _txtTargetUrl.Text = "";
         _txtTitle.Text = "";
         _txtDescription.Text = "";
         _txtImageSource.Text = "";
         _txtSlug.Text = "";
+        _txtUtmCampaign.Text = "";
+        _chkExpiry.Checked = false;
     }
 
     private void SetBusy(bool busy, string status)
     {
         _progress.Visible = busy;
         _btnCreate.Enabled = !busy;
+        _btnBulk.Enabled = !busy;
         _lblStatus.Text = status;
     }
 
     private static void OpenUrl(string url)
     {
+        if (!LinkStore.IsSafeHttpUrl(url)) return;
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
@@ -1784,5 +1993,368 @@ public class MainForm : Form
         {
             _picPreview.Image = null;
         }
+    }
+
+    private static string AppendUtm(string url, string campaign)
+    {
+        if (string.IsNullOrWhiteSpace(campaign)) return url;
+        int hashIdx = url.IndexOf('#');
+        var basePart = hashIdx >= 0 ? url[..hashIdx] : url;
+        var fragment = hashIdx >= 0 ? url[hashIdx..] : "";
+
+        int qIdx = basePart.IndexOf('?');
+        if (qIdx >= 0)
+        {
+            var path = basePart[..qIdx];
+            var query = basePart[(qIdx + 1)..];
+            var kept = query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Where(p =>
+                {
+                    var key = p.Split('=', 2)[0];
+                    return !key.Equals("utm_source", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("utm_medium", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("utm_campaign", StringComparison.OrdinalIgnoreCase);
+                });
+            var joined = string.Join("&", kept);
+            basePart = string.IsNullOrEmpty(joined) ? path : $"{path}?{joined}";
+        }
+
+        var sep = basePart.Contains('?') ? "&" : "?";
+        return $"{basePart}{sep}utm_source=facebook&utm_medium=social&utm_campaign={Uri.EscapeDataString(campaign)}{fragment}";
+    }
+
+    private void LoadEntryForEdit(LinkEntry entry)
+    {
+        _editingSlug = entry.Slug;
+        _txtTargetUrl.Text = entry.TargetUrl;
+        _txtTitle.Text = entry.Title;
+        _txtDescription.Text = entry.Description;
+        _txtImageSource.Text = string.IsNullOrEmpty(entry.ImageUrl)
+            ? ""
+            : (LinkStore.IsSafeHttpUrl(entry.ImageUrl)
+                ? entry.ImageUrl
+                : (LinkStore.IsSafeHttpUrl(entry.PublicLink) ? entry.PublicLink.TrimEnd('/') + "/" + entry.ImageUrl : ""));
+        _txtSlug.Text = entry.Slug;
+        _txtUtmCampaign.Text = "";
+        _chkExpiry.Checked = false;
+        SelectPage(0);
+    }
+
+    private void ExportHistory()
+    {
+        using var dlg = new SaveFileDialog { Filter = "JSON|*.json", FileName = $"FbLinkTool_backup_{DateTime.Now:yyyyMMdd}.json" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            File.WriteAllText(dlg.FileName, System.Text.Json.JsonSerializer.Serialize(_store.Load(), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            MessageBox.Show(this, L("msg_saved"), L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ImportHistory()
+    {
+        using var dlg = new OpenFileDialog { Filter = "JSON|*.json" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            int added = _store.ImportFrom(dlg.FileName);
+            ReloadHistory();
+            MessageBox.Show(this, $"Imported {added} link(s).", L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ShowQrDialog(LinkEntry entry)
+    {
+        if (!LinkStore.IsSafeHttpUrl(entry.PublicLink))
+        {
+            MessageBox.Show(this, L("msg_url_invalid"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        var safeSlug = Regex.Replace(entry.Slug ?? "", "[^a-zA-Z0-9_-]", "");
+        if (safeSlug == "") safeSlug = "link";
+
+        var qrUrl = $"https://api.qrserver.com/v1/create-qr-code/?size=280x280&data={Uri.EscapeDataString(entry.PublicLink)}";
+        using var dlg = new Form
+        {
+            Text = $"QR Code — {safeSlug}",
+            Width = 340, Height = 400,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = C_Bg,
+        };
+        var pic = new PictureBox { Size = new Size(280, 280), Location = new Point(22, 16), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White };
+        var btnSave = new Guna2Button();
+        StylePrimaryButton(btnSave, "Save PNG...");
+        btnSave.Width = 280; btnSave.Height = 40; btnSave.Location = new Point(22, 308);
+        btnSave.Enabled = false;
+        pic.LoadCompleted += (_, args) =>
+        {
+            if (!btnSave.IsDisposed)
+                btnSave.Enabled = args.Error == null && !args.Cancelled && pic.Image != null && !ReferenceEquals(pic.Image, pic.ErrorImage);
+        };
+        pic.ImageLocation = qrUrl;
+        btnSave.Click += (_, _) =>
+        {
+            if (pic.Image == null || ReferenceEquals(pic.Image, pic.ErrorImage) || ReferenceEquals(pic.Image, pic.InitialImage))
+                return;
+            using var sfd = new SaveFileDialog { Filter = "PNG|*.png", FileName = $"{safeSlug}_qr.png" };
+            if (sfd.ShowDialog(dlg) != DialogResult.OK) return;
+            try
+            {
+                using var bmp = new Bitmap(pic.Image);
+                bmp.Save(sfd.FileName, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(dlg, ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        };
+        dlg.FormClosing += (_, _) => pic.CancelAsync();
+        dlg.Controls.Add(pic);
+        dlg.Controls.Add(btnSave);
+        try
+        {
+            dlg.ShowDialog(this);
+        }
+        finally
+        {
+            if (pic.Image != null && !ReferenceEquals(pic.Image, pic.ErrorImage) && !ReferenceEquals(pic.Image, pic.InitialImage))
+                pic.Image.Dispose();
+        }
+    }
+
+    private async Task BulkCreateAsync()
+    {
+        if (!_btnBulk.Enabled) return;
+        if (!HasValidUploadConfig())
+        {
+            MessageBox.Show(this, L("msg_no_ftp"), L("msg_no_ftp_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        using var dlg = new Form
+        {
+            Text = _lang == "vi" ? "Tạo link hàng loạt (1 URL mỗi dòng)" : "Bulk Create Links (1 URL per line)",
+            Width = 520, Height = 360,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = C_Bg,
+        };
+        var txt = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Location = new Point(16, 16), Size = new Size(472, 230), Font = new Font("Segoe UI", 9.5F) };
+        var btnGo = new Guna2Button();
+        StylePrimaryButton(btnGo, _lang == "vi" ? "Bắt đầu tạo" : "Start");
+        btnGo.Width = 160; btnGo.Height = 40; btnGo.Location = new Point(328, 260);
+        btnGo.Click += (_, _) => { dlg.DialogResult = DialogResult.OK; dlg.Close(); };
+        dlg.Controls.Add(txt);
+        dlg.Controls.Add(btnGo);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        var urls = txt.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(LinkStore.IsSafeHttpUrl)
+            .ToList();
+        if (urls.Count == 0) return;
+
+        var campaign = _txtUtmCampaign.Text.Trim();
+        DateTime? expiresAt = _chkExpiry.Checked ? _dtpExpiry.Value.Date.AddDays(1).AddSeconds(-1) : null;
+        var created = new List<string>();
+        SetBusy(true, $"⏳  Bulk 0/{urls.Count}...");
+        try
+        {
+            for (int i = 0; i < urls.Count; i++)
+            {
+                SetBusy(true, $"⏳  Bulk {i + 1}/{urls.Count}...");
+                var url = AppendUtm(urls[i], campaign);
+                string slug;
+                do { slug = RandomSlug(); } while (_store.SlugExists(slug));
+                var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_" + slug);
+                try
+                {
+                    OgData og;
+                    try { og = await OgFetcher.FetchAsync(url); } catch { og = new OgData(url, "", ""); }
+                    string imgName = ""; int w = 0, h = 0;
+                    if (!string.IsNullOrEmpty(og.ImageUrl))
+                    {
+                        try { var f = await ImageFetcher.FetchAsync(og.ImageUrl, tempDir, slug); imgName = f.FileName; w = f.Width; h = f.Height; } catch { }
+                    }
+                    var entry = new LinkEntry
+                    {
+                        Slug = slug, TargetUrl = url,
+                        Title = string.IsNullOrWhiteSpace(og.Title) ? url : og.Title,
+                        Description = og.Description, ImageUrl = imgName,
+                        PublicLink = $"{_settings.BaseUrl.TrimEnd('/')}/{slug}/", Created = DateTime.Now,
+                    };
+                    var html = HtmlGenerator.BuildLandingHtml(entry, imgName, w, h, 1, expiresAt);
+                    Directory.CreateDirectory(tempDir);
+                    var htmlPath = Path.Combine(tempDir, "index.html");
+                    await File.WriteAllTextAsync(htmlPath, html);
+                    if (_settings.UseGitHub)
+                    {
+                        await GitHubUploader.UploadFileAsync(_settings.GitHub, $"{slug}/index.html", htmlPath);
+                        if (imgName != "") await GitHubUploader.UploadFileAsync(_settings.GitHub, $"{slug}/{imgName}", Path.Combine(tempDir, imgName));
+                    }
+                    else
+                    {
+                        await FtpUploader.EnsureDirectoryAsync(_settings.Ftp, slug);
+                        await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/index.html", htmlPath);
+                        if (imgName != "") await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/{imgName}", Path.Combine(tempDir, imgName));
+                    }
+                    _store.Add(entry);
+                    created.Add(entry.PublicLink);
+                }
+                catch { }
+                finally { try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { } }
+            }
+            ReloadHistory();
+            if (created.Count > 0) try { Invoke(() => Clipboard.SetText(string.Join(Environment.NewLine, created))); } catch { }
+        }
+        finally
+        {
+            SetBusy(false, $"✅  Bulk done: {created.Count}/{urls.Count} links copied.");
+        }
+    }
+
+    private async Task CheckSelectedHealthAsync()
+    {
+        var entries = _store.Load();
+        if (entries.Count == 0) return;
+        int ok = 0, fail = 0;
+        SetBusy(true, $"🩺  Checking {entries.Count} link(s)...");
+        foreach (var e in entries)
+        {
+            try
+            {
+                using var resp = await _checkHttp.GetAsync(e.PublicLink);
+                if (resp.IsSuccessStatusCode) ok++; else fail++;
+            }
+            catch { fail++; }
+        }
+        SetBusy(false, $"🩺  Health Check: {ok} OK, {fail} unreachable.");
+        MessageBox.Show(this, $"OK: {ok}\nUnreachable / 404: {fail}", "Health Check", MessageBoxButtons.OK,
+            fail == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+    }
+
+    private static string CleanTrackingParams(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Query))
+            return url;
+        var drop = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "fbclid", "gclid", "igshid", "si", "s", "t", "ref", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content" };
+        var kept = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => !drop.Contains(p.Split('=')[0])).ToArray();
+        var b = new UriBuilder(uri) { Query = string.Join("&", kept) };
+        return b.Uri.ToString();
+    }
+
+    private static string Slugify(string text)
+    {
+        var norm = text.Normalize(System.Text.NormalizationForm.FormD);
+        var sb = new System.Text.StringBuilder();
+        foreach (var ch in norm)
+        {
+            if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                sb.Append(ch == 'đ' ? 'd' : ch == 'Đ' ? 'D' : ch);
+        }
+        var s = Regex.Replace(sb.ToString().ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        if (s.Length > 40) s = s[..40].TrimEnd('-');
+        return string.IsNullOrEmpty(s) ? RandomSlug() : s;
+    }
+
+    private static string DetectTag(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return "Web";
+        var h = uri.Host.ToLowerInvariant();
+        if (h.Contains("shopee") || h.Contains("lazada") || h.Contains("tiki")) return "E-com";
+        if (h.Contains("youtube") || h.Contains("youtu.be")) return "YouTube";
+        if (h.Contains("x.com") || h.Contains("twitter.com")) return "X/Twitter";
+        if (h.Contains("facebook") || h.Contains("fb.com")) return "Facebook";
+        if (h.Contains("tiktok")) return "TikTok";
+        if (h.Contains("threads")) return "Threads";
+        return "Web";
+    }
+
+    private void CheckGitHubTokenExpiry()
+    {
+        if (!_settings.UseGitHub || !_settings.GitHubTokenExpiry.HasValue) return;
+        var daysLeft = (_settings.GitHubTokenExpiry.Value.Date - DateTime.Now.Date).TotalDays;
+        if (daysLeft <= 7)
+        {
+            var msg = daysLeft < 0
+                ? "⚠️  GitHub Token đã hết hạn! Vui lòng tạo lại token mới trong Cấu hình."
+                : $"⚠️  GitHub Token sắp hết hạn (còn {(int)daysLeft} ngày).";
+            _lblStatus.Text = msg;
+            _trayIcon.ShowBalloonTip(5000, "FB Link Tool", msg, ToolTipIcon.Warning);
+        }
+    }
+
+    private async Task CleanupExpiredAsync()
+    {
+        var expired = _store.Load().Where(e => e.ExpiresAt.HasValue && e.ExpiresAt.Value < DateTime.Now).ToList();
+        if (expired.Count == 0)
+        {
+            MessageBox.Show(this, _lang == "vi" ? "Không có link nào hết hạn." : "No expired links found.", L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (MessageBox.Show(this, $"Xoá {expired.Count} link đã hết hạn?", L("confirm_title"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+
+        SetBusy(true, $"🧹  Cleaning {expired.Count} expired link(s)...");
+        foreach (var e in expired)
+        {
+            var files = new List<string> { "index.html" };
+            if (!string.IsNullOrEmpty(e.ImageUrl)) files.Add(e.ImageUrl);
+            try
+            {
+                if (_settings.UseGitHub)
+                    await GitHubUploader.DeleteDirectoryBestEffortAsync(_settings.GitHub, e.Slug, files);
+                else
+                    await FtpUploader.DeleteDirectoryBestEffortAsync(_settings.Ftp, e.Slug, files);
+                _store.Remove(e.Slug);
+            }
+            catch { }
+        }
+        ReloadHistory();
+        SetBusy(false, $"🧹  Cleaned {expired.Count} expired link(s).");
+    }
+
+    private async Task CreateBioPageAsync()
+    {
+        var entries = _store.Load().Take(20).ToList();
+        if (entries.Count == 0 || !HasValidUploadConfig()) return;
+        var slug = "bio";
+        var html = HtmlGenerator.BuildBioHtml("My Links", entries);
+        var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_bio");
+        Directory.CreateDirectory(tempDir);
+        var htmlPath = Path.Combine(tempDir, "index.html");
+        SetBusy(true, "🌳  Uploading Link-in-Bio...");
+        try
+        {
+            await File.WriteAllTextAsync(htmlPath, html);
+            if (_settings.UseGitHub)
+                await GitHubUploader.UploadFileAsync(_settings.GitHub, $"{slug}/index.html", htmlPath);
+            else
+            {
+                await FtpUploader.EnsureDirectoryAsync(_settings.Ftp, slug);
+                await FtpUploader.UploadFileAsync(_settings.Ftp, $"{slug}/index.html", htmlPath);
+            }
+            var bioUrl = $"{_settings.BaseUrl.TrimEnd('/')}/{slug}/";
+            try { Invoke(() => Clipboard.SetText(bioUrl)); } catch { }
+            SetBusy(false, $"✅  Bio page copied: {bioUrl}");
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false, L("status_error"));
+            MessageBox.Show(this, ex.Message, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally { try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { } }
     }
 }

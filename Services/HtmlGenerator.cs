@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using FbLinkTool.Models;
@@ -16,9 +17,22 @@ public static class HtmlGenerator
         string imageFileName,
         int imageWidth,
         int imageHeight,
-        int redirectDelaySeconds = 1)
+        int redirectDelaySeconds = 1,
+        DateTime? expiresAt = null,
+        string? analyticsId = null)
     {
+        if (!LinkStore.IsSafeHttpUrl(entry.TargetUrl))
+            throw new ArgumentException("TargetUrl must be an http:// or https:// URL.", nameof(entry));
+
+        if (!string.IsNullOrWhiteSpace(entry.PublicLink) && !LinkStore.IsSafeHttpUrl(entry.PublicLink))
+            throw new ArgumentException("PublicLink must be an http:// or https:// URL.", nameof(entry));
+
+        bool hasImage = !string.IsNullOrWhiteSpace(imageFileName);
+        if (hasImage && !LinkStore.IsSafeFileName(imageFileName))
+            throw new ArgumentException("Image filename contains unsafe characters.", nameof(imageFileName));
+
         string E(string s) => WebUtility.HtmlEncode(s ?? "");
+        long delayMs = Math.Max(0, (long)redirectDelaySeconds) * 1000L;
 
         var sb = new StringBuilder();
         sb.AppendLine("<!DOCTYPE html>");
@@ -29,13 +43,17 @@ public static class HtmlGenerator
         sb.AppendLine();
         sb.AppendLine("<!-- Open Graph: phan Facebook crawler doc de hien preview -->");
         sb.AppendLine("<meta property=\"og:type\" content=\"website\">");
-        sb.AppendLine($"<meta property=\"og:url\" content=\"{E(entry.PublicLink)}\">");
+        if (!string.IsNullOrWhiteSpace(entry.PublicLink))
+            sb.AppendLine($"<meta property=\"og:url\" content=\"{E(entry.PublicLink)}\">");
         sb.AppendLine($"<meta property=\"og:title\" content=\"{E(entry.Title)}\">");
         sb.AppendLine($"<meta property=\"og:description\" content=\"{E(entry.Description)}\">");
 
-        if (!string.IsNullOrWhiteSpace(imageFileName))
+        string? imageUrl = hasImage && !string.IsNullOrWhiteSpace(entry.PublicLink)
+            ? entry.PublicLink.TrimEnd('/') + "/" + Uri.EscapeDataString(imageFileName)
+            : null;
+
+        if (imageUrl != null)
         {
-            var imageUrl = entry.PublicLink.TrimEnd('/') + "/" + imageFileName;
             sb.AppendLine($"<meta property=\"og:image\" content=\"{E(imageUrl)}\">");
             sb.AppendLine($"<meta property=\"og:image:secure_url\" content=\"{E(imageUrl)}\">");
             if (imageWidth > 0 && imageHeight > 0)
@@ -50,6 +68,12 @@ public static class HtmlGenerator
         sb.AppendLine($"<meta name=\"twitter:title\" content=\"{E(entry.Title)}\">");
         sb.AppendLine($"<meta name=\"twitter:description\" content=\"{E(entry.Description)}\">");
         sb.AppendLine("<meta name=\"robots\" content=\"noindex, follow\">");
+        if (!string.IsNullOrWhiteSpace(analyticsId))
+        {
+            var gaId = E(analyticsId.Trim());
+            sb.AppendLine($"<script async src=\"https://www.googletagmanager.com/gtag/js?id={gaId}\"></script>");
+            sb.AppendLine($"<script>window.dataLayer=window.dataLayer||[];function gtag(){{dataLayer.push(arguments);}}gtag('js',new Date());gtag('config','{gaId}');</script>");
+        }
         sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
         sb.AppendLine("<style>");
         sb.AppendLine("body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}");
@@ -60,10 +84,9 @@ public static class HtmlGenerator
         sb.AppendLine("</head>");
         sb.AppendLine("<body>");
         sb.AppendLine("  <div class=\"card\">");
-        if (!string.IsNullOrWhiteSpace(imageFileName))
+        if (imageUrl != null)
         {
-            var imgUrl = entry.PublicLink.TrimEnd('/') + "/" + imageFileName;
-            sb.AppendLine($"    <img src=\"{E(imgUrl)}\" alt=\"\">");
+            sb.AppendLine($"    <img src=\"{E(imageUrl)}\" alt=\"\">");
         }
         sb.AppendLine($"    <h1>{E(entry.Title)}</h1>");
         sb.AppendLine($"    <p>{E(entry.Description)}</p>");
@@ -74,13 +97,46 @@ public static class HtmlGenerator
         sb.AppendLine("  <script>");
         sb.AppendLine("    // Nguoi dung that (co JS) duoc tu dong chuyen trang sau mot khoang ngan.");
         sb.AppendLine("    // Bot cua Facebook/Twitter/... khong chay JS nen chi doc duoc the OG o tren.");
-        sb.AppendLine("    setTimeout(function () {");
-        sb.AppendLine($"      window.location.replace({System.Text.Json.JsonSerializer.Serialize(entry.TargetUrl)});");
-        sb.AppendLine($"    }}, {redirectDelaySeconds * 1000});");
+        if (expiresAt.HasValue)
+        {
+            var utcExp = expiresAt.Value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(expiresAt.Value, DateTimeKind.Local).ToUniversalTime()
+                : expiresAt.Value.ToUniversalTime();
+            var expMs = new DateTimeOffset(utcExp).ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture);
+            sb.AppendLine($"    if (Date.now() > {expMs}) {{");
+            sb.AppendLine("      document.querySelector('.card').innerHTML = '<h1>Link đã hết hạn</h1><p>Liên kết này không còn hoạt động.</p>';");
+            sb.AppendLine("    } else {");
+            sb.AppendLine("      setTimeout(function () {");
+            sb.AppendLine($"        window.location.replace({System.Text.Json.JsonSerializer.Serialize(entry.TargetUrl)});");
+            sb.AppendLine($"      }}, {delayMs.ToString(CultureInfo.InvariantCulture)});");
+            sb.AppendLine("    }");
+        }
+        else
+        {
+            sb.AppendLine("    setTimeout(function () {");
+            sb.AppendLine($"      window.location.replace({System.Text.Json.JsonSerializer.Serialize(entry.TargetUrl)});");
+            sb.AppendLine($"    }}, {delayMs.ToString(CultureInfo.InvariantCulture)});");
+        }
         sb.AppendLine("  </script>");
         sb.AppendLine("</body>");
         sb.AppendLine("</html>");
 
+        return sb.ToString();
+    }
+
+    public static string BuildBioHtml(string title, IEnumerable<LinkEntry> links)
+    {
+        string E(string s) => WebUtility.HtmlEncode(s ?? "");
+        var sb = new StringBuilder();
+        sb.AppendLine("<!DOCTYPE html><html lang=\"vi\"><head><meta charset=\"UTF-8\">");
+        sb.AppendLine($"<title>{E(title)}</title>");
+        sb.AppendLine("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+        sb.AppendLine("<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;display:flex;justify-content:center;padding:40px 16px;margin:0}.wrap{width:100%;max-width:460px;text-align:center}h1{font-size:22px;margin-bottom:24px}a.item{display:block;padding:14px 18px;margin-bottom:12px;background:#1e293b;color:#f8fafc;text-decoration:none;border-radius:12px;border:1px solid #334155;font-weight:600;transition:background .15s}a.item:hover{background:#2563eb}</style>");
+        sb.AppendLine("</head><body><div class=\"wrap\">");
+        sb.AppendLine($"<h1>{E(title)}</h1>");
+        foreach (var l in links)
+            sb.AppendLine($"<a class=\"item\" href=\"{E(l.PublicLink)}\">{E(string.IsNullOrWhiteSpace(l.Title) ? l.Slug : l.Title)}</a>");
+        sb.AppendLine("</div></body></html>");
         return sb.ToString();
     }
 }

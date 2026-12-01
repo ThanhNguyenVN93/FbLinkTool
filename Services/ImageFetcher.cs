@@ -99,6 +99,44 @@ public static class ImageFetcher
         return new FetchedImage(localPath, fileName, width, height);
     }
 
+    /// <summary>
+    /// Generates a 1200x630 fallback OG image with gradient background and title text.
+    /// </summary>
+    public static FetchedImage GenerateFallbackOgImage(string title, string domain, string outputDir, string slug)
+    {
+        Directory.CreateDirectory(outputDir);
+        const int w = 1200, h = 630;
+        using var bmp = new Bitmap(w, h);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            using var brush = new System.Drawing.Drawing2D.LinearGradientBrush(
+                new Rectangle(0, 0, w, h),
+                Color.FromArgb(0x0F, 0x17, 0x2A),
+                Color.FromArgb(0x1E, 0x40, 0xAF),
+                45f);
+            g.FillRectangle(brush, 0, 0, w, h);
+
+            using var domainFont = new Font("Segoe UI", 24F, FontStyle.Bold);
+            using var domainBrush = new SolidBrush(Color.FromArgb(0x93, 0xC5, 0xFD));
+            g.DrawString(domain.ToUpperInvariant(), domainFont, domainBrush, new PointF(80, 90));
+
+            using var titleFont = new Font("Segoe UI", 42F, FontStyle.Bold);
+            using var titleBrush = new SolidBrush(Color.White);
+            var rect = new RectangleF(80, 170, w - 160, h - 250);
+            g.DrawString(title, titleFont, titleBrush, rect);
+        }
+
+        var fileName = $"{slug}.jpg";
+        var localPath = Path.Combine(outputDir, fileName);
+        var jpegEncoder = GetEncoder(ImageFormat.Jpeg);
+        var encParams = new EncoderParameters(1);
+        encParams.Param[0] = new EncoderParameter(Encoder.Quality, 85L);
+        bmp.Save(localPath, jpegEncoder, encParams);
+        return new FetchedImage(localPath, fileName, w, h);
+    }
+
     private static ImageCodecInfo GetEncoder(ImageFormat format)
     {
         return ImageCodecInfo.GetImageDecoders().First(c => c.FormatID == format.Guid);
