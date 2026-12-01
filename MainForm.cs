@@ -238,6 +238,8 @@ public class MainForm : Form
     private readonly Guna2DataGridView _grid = new();
     private readonly Guna2ProgressBar _progress = new();
     private readonly Label _lblStatus = new();
+    private readonly ToolTip _tip = new() { AutoPopDelay = 8000, InitialDelay = 400, ReshowDelay = 200, ShowAlways = true };
+    private readonly List<(Control Control, string Text)> _pendingTips = new();
 
     // ---- Layout state ----
     private readonly Panel _root = new() { Dock = DockStyle.Fill };
@@ -299,6 +301,37 @@ public class MainForm : Form
         miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
         miOpen.Click += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
 
+        var miQuick = new ToolStripMenuItem("Quick Create from Clipboard (Ctrl+Shift+L)");
+        miQuick.Click += (_, _) =>
+        {
+            Show(); WindowState = FormWindowState.Normal; Activate(); SelectPage(0);
+            try
+            {
+                if (Clipboard.ContainsText())
+                {
+                    var clip = Clipboard.GetText().Trim();
+                    if (clip.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                        clip.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _txtTargetUrl.Text = clip;
+                        TxtTargetUrl_Leave(null, EventArgs.Empty);
+                    }
+                }
+            }
+            catch { }
+        };
+
+        var miCopyLast = new ToolStripMenuItem("Copy Latest Link");
+        miCopyLast.Click += (_, _) =>
+        {
+            var last = _store.Load().FirstOrDefault();
+            if (last != null)
+            {
+                try { Clipboard.SetText(last.PublicLink); } catch { }
+                _trayIcon.ShowBalloonTip(2500, "FB Link Tool", $"Copied: {last.PublicLink}", ToolTipIcon.Info);
+            }
+        };
+
         var miCheck = new ToolStripMenuItem("Check for Updates...");
         miCheck.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
 
@@ -321,6 +354,8 @@ public class MainForm : Form
         miExit.Click += (_, _) => { _forceClose = true; _trayIcon.Visible = false; Application.Exit(); };
 
         menu.Items.Add(miOpen);
+        menu.Items.Add(miQuick);
+        menu.Items.Add(miCopyLast);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(miStartup);
         menu.Items.Add(miCheck);
@@ -400,6 +435,7 @@ public class MainForm : Form
         }
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
+        _tip.Dispose();
         UnregisterHotKey(Handle, HOTKEY_ID);
         base.OnFormClosing(e);
     }
@@ -452,6 +488,8 @@ public class MainForm : Form
             SuspendLayout();
             _root.SuspendLayout();
 
+            _tip.RemoveAll();
+            _pendingTips.Clear();
             _root.Controls.Clear();
             _pages.Clear();
             _navButtons.Clear();
@@ -620,6 +658,7 @@ public class MainForm : Form
 
         _root.Controls.Add(contentHost);
         _root.Controls.Add(sidebar);
+        ApplyTooltips();
     }
 
     private Panel BuildBrandHeader()
@@ -714,8 +753,7 @@ public class MainForm : Form
         finally
         {
             SendMessage(Handle, WM_SETREDRAW, true, 0);
-            Invalidate(true);
-            Update();
+            Refresh();
         }
     }
 
@@ -754,6 +792,28 @@ public class MainForm : Form
         _txtUtmCampaign.PlaceholderText = _lang == "vi" ? "Tùy chọn: tên chiến dịch (utm_campaign)" : "Optional: campaign name (utm_campaign)";
         AddFieldRow(layout, "UTM Campaign", _txtUtmCampaign);
 
+        RegisterTip(_txtTargetUrl, _lang == "vi"
+            ? "URL gốc của bài viết hoặc trang cần rút gọn. Dán vào đây — app tự lấy tiêu đề, mô tả và ảnh."
+            : "Original URL of the article or page. Paste here — the app auto-fetches title, description and image.");
+        RegisterTip(_txtTitle, _lang == "vi"
+            ? "Tiêu đề hiển thị khi chia sẻ trên Facebook (og:title). Để trống = tự dùng title của trang gốc."
+            : "Title shown when sharing on Facebook (og:title). Leave blank to use the source page's title.");
+        RegisterTip(_txtDescription, _lang == "vi"
+            ? "Mô tả ngắn hiển thị bên dưới tiêu đề khi chia sẻ (og:description)."
+            : "Short description shown below the title when sharing (og:description).");
+        RegisterTip(_txtImageSource, _lang == "vi"
+            ? "URL ảnh thumbnail hoặc đường dẫn file local. App tải ảnh về và tự host — không lo bị chặn hotlink."
+            : "Thumbnail image URL or local file path. The app downloads and self-hosts the image — no hotlink issues.");
+        RegisterTip(btnBrowse, _lang == "vi"
+            ? "Chọn file ảnh từ máy tính (JPG, PNG, WebP...)."
+            : "Pick an image file from your computer (JPG, PNG, WebP...).");
+        RegisterTip(_txtSlug, _lang == "vi"
+            ? "Phần đường dẫn cuối URL (vd: slug → domain/slug/). Chỉ dùng a-z, 0-9, dấu - và _. Để trống = tự sinh ngẫu nhiên."
+            : "URL path segment (e.g. slug → domain/slug/). Use a-z, 0-9, - and _ only. Leave blank for a random slug.");
+        RegisterTip(btnRandom, _lang == "vi"
+            ? "Tự sinh slug ngẫu nhiên từ tiêu đề (nếu có) hoặc 6 ký tự ngẫu nhiên."
+            : "Auto-generate a slug from the title (if set) or 6 random characters.");
+
         // Expiry row
         int expRow = layout.RowCount;
         layout.RowCount++;
@@ -789,6 +849,11 @@ public class MainForm : Form
 
         layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, expRow);
         layout.Controls.Add(expFlow, 1, expRow);
+        layout.SetColumnSpan(expFlow, 2);
+        RegisterTip(_txtUtmCampaign, _lang == "vi" ? "Gắn utm_source=facebook&utm_medium=social&utm_campaign=... vào URL đích." : "Appends utm_source=facebook&utm_medium=social&utm_campaign=... to target URL.");
+        RegisterTip(_chkExpiry, _lang == "vi" ? "Sau ngày này, link sẽ hiện thông báo hết hạn thay vì chuyển hướng." : "After this date, the link shows an expired notice instead of redirecting.");
+        RegisterTip(_cmbDelay, _lang == "vi" ? "Thời gian chờ (giây) trước khi chuyển hướng người dùng sang URL đích." : "Delay in seconds before redirecting visitors to the target URL.");
+        RegisterTip(_chkCleanUrl, _lang == "vi" ? "Tự động xóa fbclid, gclid, utm_*, s, t, si... khỏi URL đích." : "Automatically strips fbclid, gclid, utm_*, s, t, si... from target URL.");
 
         // Action button
         int actionRow = layout.RowCount;
@@ -806,6 +871,12 @@ public class MainForm : Form
         actionWrap.Controls.Add(_btnBulk);
         layout.Controls.Add(actionWrap, 1, actionRow);
         layout.SetColumnSpan(actionWrap, 2);
+        RegisterTip(_btnCreate, _lang == "vi"
+            ? "Xử lý ảnh, tạo trang HTML với đầy đủ OG tags và upload lên GitHub Pages / FTP. Link được copy tự động sau khi xong."
+            : "Process image, build a static HTML page with full OG tags, upload to GitHub Pages / FTP, and auto-copy the link.");
+        RegisterTip(_btnBulk, _lang == "vi"
+            ? "Tạo nhiều link cùng lúc từ danh sách URL (mỗi dòng 1 URL)."
+            : "Create multiple links at once from a list of URLs (one per line).");
 
         // Status
         int statusRow = layout.RowCount;
@@ -1000,6 +1071,9 @@ public class MainForm : Form
         AddFieldRow(layout, L("field_fb_token"), _txtFbAppToken);
         _txtAnalyticsId.PlaceholderText = "G-XXXXXXXXXX";
         AddFieldRow(layout, "Google Analytics ID", _txtAnalyticsId);
+        RegisterTip(_txtFbAppToken, _lang == "vi" ? "Định dạng AppID|AppSecret để tự động gọi Facebook scrape cache ngầm." : "Format AppID|AppSecret to auto-scrape Facebook OG cache silently.");
+        RegisterTip(_txtAnalyticsId, _lang == "vi" ? "Nhúng Google Analytics (gtag.js) vào trang tĩnh để đếm lượt click." : "Embeds Google Analytics (gtag.js) into the landing page to track clicks.");
+        RegisterTip(_chkGhExpiry, _lang == "vi" ? "Nhắc trước 7 ngày khi GitHub Token sắp hết hạn." : "Reminds you 7 days before your GitHub Token expires.");
 
         int btnRow = layout.RowCount;
         layout.RowCount++;
@@ -1142,6 +1216,18 @@ public class MainForm : Form
         toolbar.Controls.Add(btnExport);
         toolbar.Controls.Add(btnImport);
         toolbar.Controls.Add(btnDel);
+        RegisterTip(_txtHistorySearch, _lang == "vi" ? "Lọc nhanh theo slug, URL hoặc tag." : "Filter by slug, URL or tag.");
+        RegisterTip(btnCopy, _lang == "vi" ? "Sao chép link công khai của dòng đang chọn vào clipboard." : "Copy the selected link's public URL to clipboard.");
+        RegisterTip(btnEdit, _lang == "vi" ? "Chỉnh sửa tiêu đề, mô tả, ảnh của link đang chọn rồi re-upload." : "Edit title, description or image of the selected link and re-upload.");
+        RegisterTip(btnOpen, _lang == "vi" ? "Mở link công khai trong trình duyệt mặc định." : "Open the public link in your default browser.");
+        RegisterTip(btnDebug, _lang == "vi" ? "Mở Facebook Sharing Debugger để kiểm tra OG tags và xóa cache thumbnail." : "Open Facebook Sharing Debugger to inspect OG tags and flush thumbnail cache.");
+        RegisterTip(btnQr, _lang == "vi" ? "Tạo và lưu ảnh mã QR (PNG) cho link đang chọn." : "Generate and save a QR code PNG for the selected link.");
+        RegisterTip(btnCheck, _lang == "vi" ? "Kiểm tra toàn bộ link xem còn sống (200 OK) hay bị 404/không truy cập được." : "Check all links for 200 OK vs 404/unreachable.");
+        RegisterTip(btnBio, _lang == "vi" ? "Gom tối đa 20 link mới nhất thành 1 trang Link-in-Bio tĩnh tại /bio/." : "Bundle up to 20 recent links into a static Link-in-Bio page at /bio/.");
+        RegisterTip(btnCleanup, _lang == "vi" ? "Xóa hàng loạt các link đã quá ngày hết hạn khỏi host và lịch sử." : "Bulk delete links that have passed their expiration date.");
+        RegisterTip(btnExport, _lang == "vi" ? "Xuất toàn bộ lịch sử link ra file JSON." : "Export all link history to a JSON file.");
+        RegisterTip(btnImport, _lang == "vi" ? "Nhập lịch sử link từ file JSON (merge vào dữ liệu hiện tại)." : "Import link history from a JSON file (merged into current data).");
+        RegisterTip(btnDel, _lang == "vi" ? "Xóa link đang chọn khỏi host (GitHub/FTP) và lịch sử local." : "Delete the selected link from host (GitHub/FTP) and local history.");
         container.Controls.Add(toolbar, 0, 1);
 
         // Grid — columns only added once
@@ -1159,14 +1245,23 @@ public class MainForm : Form
         _grid.BorderStyle = BorderStyle.None;
         _grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
         _grid.GridColor = C_Border;
-        _grid.DefaultCellStyle.Font = new Font("Segoe UI", 9.5F);
-        _grid.DefaultCellStyle.ForeColor = C_Text;
-        _grid.DefaultCellStyle.BackColor = C_Card;
-        _grid.DefaultCellStyle.SelectionBackColor = C_SelectionBg;
-        _grid.DefaultCellStyle.SelectionForeColor = _isDark ? Color.White : C_Accent;
-        _grid.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+
+        var cellFont = new Font("Segoe UI", 9.5F);
+        var selFore = _isDark ? Color.White : C_Accent;
+        // Apply to all three style layers so no row ever shows white in dark mode
+        ApplyGridRowStyle(_grid.DefaultCellStyle, cellFont, C_Card, C_Text, C_SelectionBg, selFore);
+        ApplyGridRowStyle(_grid.RowsDefaultCellStyle, cellFont, C_Card, C_Text, C_SelectionBg, selFore);
+        ApplyGridRowStyle(_grid.AlternatingRowsDefaultCellStyle, cellFont, C_Card, C_Text, C_SelectionBg, selFore);
+
+        var headerFont = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+        _grid.ColumnHeadersDefaultCellStyle.Font = headerFont;
         _grid.ColumnHeadersDefaultCellStyle.ForeColor = C_TextSec;
         _grid.ColumnHeadersDefaultCellStyle.BackColor = C_GridHeaderBg;
+        _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = C_GridHeaderBg;
+        _grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = C_TextSec;
+        _grid.ThemeStyle.HeaderStyle.Font = headerFont;
+        _grid.ThemeStyle.HeaderStyle.ForeColor = C_TextSec;
+        _grid.ThemeStyle.HeaderStyle.BackColor = C_GridHeaderBg;
         _grid.EnableHeadersVisualStyles = false;
 
         if (_grid.Columns.Count == 0)
@@ -1232,6 +1327,7 @@ public class MainForm : Form
         });
         var btnCheckUpdate = new Guna2Button();
         StyleSecondaryButton(btnCheckUpdate, _lang == "vi" ? "🔄  Kiểm tra cập nhật" : "🔄  Check for Updates");
+        btnCheckUpdate.Width = 210;
         btnCheckUpdate.Height = 34;
         btnCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
         verFlow.Controls.Add(btnCheckUpdate);
@@ -1360,18 +1456,18 @@ public class MainForm : Form
     {
         var tips = isVi ? new[]
         {
-            "💡  Ảnh nên có kích thước ≥ 1200×630 px để Facebook hiển thị thumbnail lớn.",
-            "💡  Nếu site gốc chặn hotlink, hãy dùng file ảnh local (nhấn Chọn ảnh...) thay vì URL.",
-            "💡  Slug có thể tự đặt hoặc để trống để app tự sinh ngẫu nhiên 6 ký tự.",
-            "💡  GitHub Pages có thể mất 1–3 phút deploy lần đầu — app sẽ tự chờ và báo khi xong.",
-            "💡  Token GitHub cần quyền repo. Chọn hết thời hạn 90 ngày và gia hạn khi hết.",
+            "💡  Bấm Ctrl+Shift+L ở bất kỳ đâu để bật nhanh app và tự dán URL từ Clipboard.",
+            "💡  Tự động lấy OG cho YouTube (Full HD), X/Twitter, TikTok, Threads, Instagram; nếu trống ảnh sẽ tự vẽ ảnh 1200×630.",
+            "💡  Nhập FB App Token (AppID|AppSecret) trong Cấu hình để tự động scrape cache Facebook ngầm.",
+            "💡  Tab Lịch sử hỗ trợ: Tìm kiếm, Sửa link, QR Code, trang Bio, Check link sống/chết, Dọn link hết hạn và Export/Import.",
+            "💡  GitHub Token cần quyền repo — có thể đặt ngày nhắc gia hạn trong Cấu hình.",
         } : new[]
         {
-            "💡  Images should be ≥ 1200×630 px for Facebook to show a large thumbnail.",
-            "💡  If the source site blocks hotlinking, use a local image file (Browse...) instead of a URL.",
-            "💡  Slug can be custom or left blank for a random 6-character slug.",
-            "💡  GitHub Pages may take 1–3 minutes to deploy — the app waits and notifies you.",
-            "💡  GitHub Token needs 'repo' scope. Set an expiry of 90 days and renew when it expires.",
+            "💡  Press Ctrl+Shift+L anywhere to quick-open the app and auto-paste URL from Clipboard.",
+            "💡  Auto-fetches OG for YouTube (Full HD), X/Twitter, TikTok, Threads, Instagram; generates a 1200×630 card if image is blank.",
+            "💡  Add FB App Token (AppID|AppSecret) in Settings to auto-scrape Facebook cache silently.",
+            "💡  History tab supports: Search, Edit, QR Code, Bio page, Health Check, Cleanup expired, and Export/Import.",
+            "💡  GitHub Token needs 'repo' scope — set an expiry reminder in Settings.",
         };
 
         var panel = new Guna2Panel
@@ -1530,7 +1626,7 @@ public class MainForm : Form
         btn.Cursor = Cursors.Hand;
         btn.HoverState.FillColor = C_SidebarHover;
         btn.HoverState.BorderColor = C_Accent;
-        btn.Margin = new Padding(0, 0, 10, 0);
+        btn.Margin = new Padding(0, 0, 10, 8);
     }
 
     private void StyleDangerButton(Guna2Button btn, string text)
@@ -1540,6 +1636,39 @@ public class MainForm : Form
         btn.BorderColor = C_Danger;
         btn.HoverState.FillColor = C_DangerSoft;
         btn.HoverState.BorderColor = C_Danger;
+    }
+
+    private static void ApplyGridRowStyle(
+        DataGridViewCellStyle style, Font font, Color back, Color fore, Color selBack, Color selFore)
+    {
+        style.Font = font;
+        style.BackColor = back;
+        style.ForeColor = fore;
+        style.SelectionBackColor = selBack;
+        style.SelectionForeColor = selFore;
+    }
+
+    private void RegisterTip(Control control, string text) => _pendingTips.Add((control, text));
+
+    private void ApplyTooltips()
+    {
+        foreach (var (control, text) in _pendingTips)
+            ApplyToolTipRecursive(control, text);
+        _pendingTips.Clear();
+    }
+
+    private void ApplyToolTipRecursive(Control control, string text)
+    {
+        // Guna2 owner-drawn controls don't relay WM_MOUSEMOVE to ToolTip internals,
+        // so we use explicit Show/Hide via MouseEnter/Leave instead of SetToolTip.
+        control.MouseEnter += (s, _) =>
+        {
+            if (s is Control c) _tip.Show(text, c, 0, c.Height + 4, 8000);
+        };
+        control.MouseLeave += (s, _) =>
+        {
+            if (s is Control c) _tip.Hide(c);
+        };
     }
 
     // =========================================================

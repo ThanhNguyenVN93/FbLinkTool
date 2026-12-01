@@ -17,6 +17,7 @@ packages/
 ## OS
 .DS_Store
 Thumbs.db
+*.lnk
 
 ## Temp task files (from claude-cross-check workflow)
 .claude-task.md
