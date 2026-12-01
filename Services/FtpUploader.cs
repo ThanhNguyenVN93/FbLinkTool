@@ -87,7 +87,10 @@ public static class FtpUploader
 
     private static FtpWebRequest CreateRequest(FtpSettings settings, string url, string method)
     {
+        // HttpClient does not support ftp://; FtpWebRequest is the built-in .NET option without external packages.
+#pragma warning disable SYSLIB0014
         var request = (FtpWebRequest)WebRequest.Create(url);
+#pragma warning restore SYSLIB0014
         request.Method = method;
         request.Credentials = new NetworkCredential(settings.Username, settings.Password);
         request.UsePassive = true;

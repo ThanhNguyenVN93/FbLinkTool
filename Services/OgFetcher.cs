@@ -12,11 +12,14 @@ public static class OgFetcher
         Timeout = TimeSpan.FromSeconds(15),
     };
 
-    public static async Task<OgData> FetchAsync(string url)
+    static OgFetcher()
     {
         Http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)");
+    }
 
+    public static async Task<OgData> FetchAsync(string url)
+    {
         var html = await Http.GetStringAsync(url);
 
         var title = GetMeta(html, "og:title") ?? GetTitle(html) ?? "";

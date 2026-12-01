@@ -22,6 +22,12 @@ public static class ImageFetcher
         Timeout = TimeSpan.FromSeconds(20),
     };
 
+    static ImageFetcher()
+    {
+        Http.DefaultRequestHeaders.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FbLinkTool/1.0");
+    }
+
     private const int MaxDimension = 1200;
     private const long MaxFileSizeBytes = 5 * 1024 * 1024; // 5MB, an toan cho FB
 
@@ -33,8 +39,6 @@ public static class ImageFetcher
         if (sourceUrlOrPath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             sourceUrlOrPath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
-            Http.DefaultRequestHeaders.UserAgent.ParseAdd(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FbLinkTool/1.0");
             rawBytes = await Http.GetByteArrayAsync(sourceUrlOrPath);
         }
         else
@@ -82,11 +86,13 @@ public static class ImageFetcher
         // Neu van qua nang (anh goc rat chi tiet), giam chat luong them 1 lan.
         if (new FileInfo(localPath).Length > MaxFileSizeBytes)
         {
-            using var reloaded = Image.FromFile(localPath);
-            var encParams2 = new EncoderParameters(1);
-            encParams2.Param[0] = new EncoderParameter(Encoder.Quality, 65L);
             using var ms2 = new MemoryStream();
-            reloaded.Save(ms2, jpegEncoder, encParams2);
+            using (var reloaded = Image.FromFile(localPath))
+            {
+                var encParams2 = new EncoderParameters(1);
+                encParams2.Param[0] = new EncoderParameter(Encoder.Quality, 65L);
+                reloaded.Save(ms2, jpegEncoder, encParams2);
+            }
             File.WriteAllBytes(localPath, ms2.ToArray());
         }
 

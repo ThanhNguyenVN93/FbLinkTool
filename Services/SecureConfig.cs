@@ -34,8 +34,16 @@ public static class SecureConfig
             return new AppSettings();
         }
 
-        var json = File.ReadAllText(ConfigPath);
-        var settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        AppSettings settings;
+        try
+        {
+            var json = File.ReadAllText(ConfigPath);
+            settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
+        }
+        catch
+        {
+            return new AppSettings();
+        }
 
         if (!string.IsNullOrEmpty(settings.EncryptedFtpPassword))
         {
