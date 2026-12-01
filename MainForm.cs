@@ -69,6 +69,7 @@ public class MainForm : Form
             ["settings_title"] = "⚙️  Cấu hình Upload",
             ["settings_sub"] = "Chọn phương thức upload: GitHub Pages (miễn phí) hoặc FTP. Thông tin được mã hoá bằng DPAPI.",
             ["field_startup"] = "  Khởi động cùng Windows",
+            ["field_start_minimized"] = "     ↳  Thu nhỏ vào tray khi khởi động",
             ["field_use_github"] = "  Dùng GitHub Pages (thay vì FTP)",
             ["gh_section"] = "— GitHub Pages —",
             ["field_gh_token"] = "GitHub Token (PAT)",
@@ -139,6 +140,7 @@ public class MainForm : Form
             ["settings_title"] = "⚙️  Upload Configuration",
             ["settings_sub"] = "Choose upload method: GitHub Pages (free) or FTP. Credentials are encrypted with DPAPI.",
             ["field_startup"] = "  Start with Windows",
+            ["field_start_minimized"] = "     ↳  Start minimized to tray",
             ["field_use_github"] = "  Use GitHub Pages (instead of FTP)",
             ["gh_section"] = "— GitHub Pages —",
             ["field_gh_token"] = "GitHub Token (PAT)",
@@ -198,6 +200,7 @@ public class MainForm : Form
     // ---- Tray ----
     private readonly NotifyIcon _trayIcon = new();
     private bool _forceClose;
+    private bool _startMinimized;
     private ToolStripMenuItem? _trayMenuStartup;
 
     // ---- Controls (reused across rebuilds) ----
@@ -221,6 +224,7 @@ public class MainForm : Form
     private readonly Guna2CheckBox _chkUseSsl = new();
     private readonly Guna2CheckBox _chkUseGitHub = new();
     private readonly Guna2CheckBox _chkStartWithWindows = new();
+    private readonly Guna2CheckBox _chkStartMinimized = new();
     private readonly Guna2TextBox _txtGitHubToken = new();
     private readonly Guna2TextBox _txtGitHubRepo = new();
     private readonly Guna2CheckBox _chkGhExpiry = new();
@@ -248,8 +252,9 @@ public class MainForm : Form
     private bool _eventsAttached;
     private int _currentPage;
 
-    public MainForm()
+    public MainForm(bool startMinimized = false)
     {
+        _startMinimized = startMinimized;
         Text = "FB Link Tool";
         Width = 1100;
         Height = 760;
@@ -281,7 +286,7 @@ public class MainForm : Form
         if (_settings.StartWithWindows == null)
         {
             _settings.StartWithWindows = true;
-            StartupService.SetEnabled(true);
+            StartupService.SetEnabled(true, _settings.StartMinimized);
             SecureConfig.Save(_settings);
         }
 
@@ -343,10 +348,10 @@ public class MainForm : Form
         miStartup.CheckedChanged += (_, _) =>
         {
             _settings.StartWithWindows = miStartup.Checked;
-            StartupService.SetEnabled(miStartup.Checked);
+            StartupService.SetEnabled(miStartup.Checked, _settings.StartMinimized);
             SecureConfig.Save(_settings);
-            // Sync checkbox in Settings page
             _chkStartWithWindows.Checked = miStartup.Checked;
+            _chkStartMinimized.Enabled = miStartup.Checked;
         };
         _trayMenuStartup = miStartup;
 
@@ -412,6 +417,21 @@ public class MainForm : Form
         _trayIcon.BalloonTipText = $"Version {release.LatestVersion} is ready. Click to update.";
         _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
         _trayIcon.ShowBalloonTip(8000);
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (_startMinimized)
+        {
+            Hide();
+            _trayIcon.BalloonTipTitle = "FB Link Tool";
+            _trayIcon.BalloonTipText = _lang == "vi"
+                ? "Đang chạy nền. Nhấp đúp vào biểu tượng để mở."
+                : "Running in tray. Double-click the icon to open.";
+            _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
+            _trayIcon.ShowBalloonTip(4000);
+        }
     }
 
     protected override void OnResize(EventArgs e)
@@ -997,6 +1017,23 @@ public class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, startupRow);
         layout.Controls.Add(_chkStartWithWindows, 1, startupRow);
+
+        // Start minimized sub-option
+        _chkStartMinimized.Text = L("field_start_minimized");
+        _chkStartMinimized.CheckedState.FillColor = C_Accent;
+        _chkStartMinimized.ForeColor = C_TextSec;
+        _chkStartMinimized.Font = new Font("Segoe UI", 9.5F);
+        _chkStartMinimized.Dock = DockStyle.Fill;
+        _chkStartMinimized.Enabled = _settings.StartWithWindows == true;
+        int minRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, minRow);
+        layout.Controls.Add(_chkStartMinimized, 1, minRow);
+
+        // Keep sub-option enabled state in sync
+        _chkStartWithWindows.CheckedChanged += (_, _) =>
+            _chkStartMinimized.Enabled = _chkStartWithWindows.Checked;
 
         // Use GitHub checkbox
         _chkUseGitHub.Text = L("field_use_github");
@@ -1699,6 +1736,8 @@ public class MainForm : Form
     private void LoadSettingsIntoUi()
     {
         _chkStartWithWindows.Checked = _settings.StartWithWindows == true;
+        _chkStartMinimized.Checked = _settings.StartMinimized;
+        _chkStartMinimized.Enabled = _settings.StartWithWindows == true;
         if (_trayMenuStartup != null)
             _trayMenuStartup.Checked = _settings.StartWithWindows == true;
         _chkUseGitHub.Checked = _settings.UseGitHub;
@@ -1723,13 +1762,21 @@ public class MainForm : Form
 
     private void BtnSaveSettings_Click(object? sender, EventArgs e)
     {
-        bool startupChanged = _settings.StartWithWindows != _chkStartWithWindows.Checked;
+        bool startupChanged = _settings.StartWithWindows != _chkStartWithWindows.Checked
+            || _settings.StartMinimized != _chkStartMinimized.Checked;
         _settings.StartWithWindows = _chkStartWithWindows.Checked;
-        if (startupChanged)
+        _settings.StartMinimized = _chkStartMinimized.Checked;
+        if (startupChanged && _chkStartWithWindows.Checked)
         {
-            StartupService.SetEnabled(_chkStartWithWindows.Checked);
+            StartupService.SetEnabled(true, _chkStartMinimized.Checked);
             if (_trayMenuStartup != null)
-                _trayMenuStartup.Checked = _chkStartWithWindows.Checked;
+                _trayMenuStartup.Checked = true;
+        }
+        else if (startupChanged && !_chkStartWithWindows.Checked)
+        {
+            StartupService.SetEnabled(false);
+            if (_trayMenuStartup != null)
+                _trayMenuStartup.Checked = false;
         }
 
         _settings.UseGitHub = _chkUseGitHub.Checked;

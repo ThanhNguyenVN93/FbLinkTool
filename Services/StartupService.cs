@@ -27,22 +27,23 @@ public static class StartupService
     }
 
     /// <summary>Returns true if the change succeeded.</summary>
-    public static bool SetEnabled(bool enable)
+    public static bool SetEnabled(bool enable, bool minimized = true)
     {
-        // Try registry first (preferred)
-        if (TrySetRegistry(enable)) return true;
-        // Fallback: .lnk in Startup folder
-        return TrySetStartupFolder(enable);
+        if (TrySetRegistry(enable, minimized)) return true;
+        return TrySetStartupFolder(enable, minimized);
     }
 
-    private static bool TrySetRegistry(bool enable)
+    private static bool TrySetRegistry(bool enable, bool minimized)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(RegRun, writable: true);
             if (key == null) return false;
             if (enable)
-                key.SetValue(AppName, $"\"{ExePath}\"");
+            {
+                var args = minimized ? " --minimized" : "";
+                key.SetValue(AppName, $"\"{ExePath}\"{args}");
+            }
             else
                 key.DeleteValue(AppName, throwOnMissingValue: false);
             return true;
@@ -50,7 +51,7 @@ public static class StartupService
         catch { return false; }
     }
 
-    private static bool TrySetStartupFolder(bool enable)
+    private static bool TrySetStartupFolder(bool enable, bool minimized)
     {
         try
         {
@@ -60,13 +61,13 @@ public static class StartupService
                 return true;
             }
 
-            // Create .lnk via WScript.Shell COM
             var shellType = Type.GetTypeFromProgID("WScript.Shell");
             if (shellType == null) return false;
 
             dynamic shell = Activator.CreateInstance(shellType)!;
             dynamic lnk = shell.CreateShortcut(StartupLnkPath);
             lnk.TargetPath = ExePath;
+            lnk.Arguments = minimized ? "--minimized" : "";
             lnk.WorkingDirectory = Path.GetDirectoryName(ExePath) ?? "";
             lnk.Save();
             return true;

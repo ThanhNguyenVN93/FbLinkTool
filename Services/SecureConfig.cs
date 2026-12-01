@@ -19,6 +19,7 @@ public class AppSettings
     public bool UseGitHub { get; set; } = false;
     // null = first run (will default to true), false = user explicitly disabled
     public bool? StartWithWindows { get; set; } = null;
+    public bool StartMinimized { get; set; } = true;
 }
 
 /// <summary>
@@ -119,6 +120,7 @@ public static class SecureConfig
                 Token = "",
             },
             StartWithWindows = settings.StartWithWindows,
+            StartMinimized = settings.StartMinimized,
         };
 
         if (!string.IsNullOrEmpty(settings.Ftp.Password))
