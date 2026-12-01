@@ -183,6 +183,10 @@ public class MainForm : Form
     private readonly LinkStore _store;
     private AppSettings _settings;
 
+    // ---- Tray ----
+    private readonly NotifyIcon _trayIcon = new();
+    private bool _forceClose;
+
     // ---- Controls (reused across rebuilds) ----
     private readonly Guna2TextBox _txtTargetUrl = new();
     private readonly Guna2TextBox _txtTitle = new();
@@ -239,6 +243,108 @@ public class MainForm : Form
         LoadSettingsIntoUi();
         ReloadHistory();
         SelectPage(0);
+        InitTrayIcon();
+        _ = StartupUpdateCheckAsync();
+    }
+
+    private void InitTrayIcon()
+    {
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Resources", "app.ico");
+        _trayIcon.Icon = File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application;
+        _trayIcon.Text = "FB Link Tool";
+        _trayIcon.Visible = true;
+
+        var menu = new ContextMenuStrip();
+        var miOpen = new ToolStripMenuItem("Open FB Link Tool");
+        miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
+        miOpen.Click += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+
+        var miCheck = new ToolStripMenuItem("Check for Updates...");
+        miCheck.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
+
+        var miExit = new ToolStripMenuItem("Exit");
+        miExit.Click += (_, _) => { _forceClose = true; _trayIcon.Visible = false; Application.Exit(); };
+
+        menu.Items.Add(miOpen);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(miCheck);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(miExit);
+        _trayIcon.ContextMenuStrip = menu;
+
+        _trayIcon.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+        _trayIcon.BalloonTipClicked += TrayBalloon_Clicked;
+    }
+
+    private ReleaseInfo? _pendingRelease;
+
+    private void TrayBalloon_Clicked(object? sender, EventArgs e)
+    {
+        if (_pendingRelease == null) return;
+        var rel = _pendingRelease;
+        Show(); WindowState = FormWindowState.Normal; Activate();
+        using var dlg = new UpdateForm(rel);
+        dlg.ShowDialog(this);
+    }
+
+    private async Task StartupUpdateCheckAsync()
+    {
+        await Task.Delay(5000); // Wait for app to fully load
+        await CheckForUpdatesAsync(silent: true);
+    }
+
+    private async Task CheckForUpdatesAsync(bool silent)
+    {
+        if (!silent)
+            _lblStatus.Text = "⏳  Checking for updates...";
+
+        var release = await UpdateService.GetLatestReleaseAsync();
+
+        if (release == null)
+        {
+            if (!silent)
+                _lblStatus.Text = $"✅  You're up to date (v{UpdateService.CurrentVersion}).";
+            return;
+        }
+
+        _pendingRelease = release;
+
+        if (!silent)
+        {
+            using var dlg = new UpdateForm(release);
+            dlg.ShowDialog(this);
+            return;
+        }
+
+        // Silent: show tray balloon
+        _trayIcon.BalloonTipTitle = "FB Link Tool Update Available";
+        _trayIcon.BalloonTipText = $"Version {release.LatestVersion} is ready. Click to update.";
+        _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
+        _trayIcon.ShowBalloonTip(8000);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState == FormWindowState.Minimized)
+            Hide();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_forceClose && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            Hide();
+            _trayIcon.BalloonTipTitle = "FB Link Tool";
+            _trayIcon.BalloonTipText = "Still running. Right-click the tray icon to exit.";
+            _trayIcon.BalloonTipIcon = ToolTipIcon.None;
+            _trayIcon.ShowBalloonTip(3000);
+            return;
+        }
+        _trayIcon.Visible = false;
+        _trayIcon.Dispose();
+        base.OnFormClosing(e);
     }
 
     // =========================================================
@@ -849,6 +955,27 @@ public class MainForm : Form
         layout.Controls.Add(HelpSub(_lang == "vi"
             ? "FB Link Tool tạo link rút gọn kèm thumbnail đảm bảo hiển thị khi chia sẻ trên Facebook."
             : "FB Link Tool creates short links with guaranteed thumbnails when shared on Facebook."));
+
+        // Version + update check
+        var verFlow = new FlowLayoutPanel
+        {
+            AutoSize = true, FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false, BackColor = Color.Transparent,
+            Margin = new Padding(0, 0, 0, 16),
+        };
+        verFlow.Controls.Add(new Label
+        {
+            Text = $"v{UpdateService.CurrentVersion}",
+            Font = new Font("Segoe UI", 9.5F),
+            ForeColor = C_TextMuted, AutoSize = true,
+            Margin = new Padding(0, 6, 12, 0),
+        });
+        var btnCheckUpdate = new Guna2Button();
+        StyleSecondaryButton(btnCheckUpdate, _lang == "vi" ? "🔄  Kiểm tra cập nhật" : "🔄  Check for Updates");
+        btnCheckUpdate.Height = 34;
+        btnCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
+        verFlow.Controls.Add(btnCheckUpdate);
+        layout.Controls.Add(verFlow);
 
         // Step 1
         layout.Controls.Add(HelpStep("1", _lang == "vi" ? "Cấu hình Upload" : "Configure Upload",
