@@ -74,6 +74,8 @@ public class MainForm : Form
             ["field_dir"] = "Thư mục gốc (vd: /go)",
             ["field_ssl"] = "  Sử dụng FTPS (khuyến nghị)",
             ["field_baseurl"] = "Base URL public",
+            ["field_fb_token"] = "FB App Token (tùy chọn)",
+            ["preview_label"] = "Xem trước thẻ Facebook",
             ["btn_save"] = "\U0001F4BE  Lưu cấu hình",
             ["btn_test_gh"] = "\U0001F50D  Test kết nối",
             ["note_security"] = "\U0001F512 Token/mật khẩu được mã hoá bằng DPAPI, chỉ máy và tài khoản Windows này đọc được.\n\n\U0001F4C1 Thư mục gốc chỉ cần file tĩnh (HTML/ảnh), không cần PHP.",
@@ -142,6 +144,8 @@ public class MainForm : Form
             ["field_dir"] = "Remote base dir (e.g. /go)",
             ["field_ssl"] = "  Use FTPS (recommended)",
             ["field_baseurl"] = "Public Base URL",
+            ["field_fb_token"] = "FB App Token (optional)",
+            ["preview_label"] = "Facebook Card Preview",
             ["btn_save"] = "\U0001F4BE  Save Settings",
             ["btn_test_gh"] = "\U0001F50D  Test Connection",
             ["note_security"] = "\U0001F512 Token/password is encrypted via DPAPI — only this Windows user on this machine can decrypt it.\n\n\U0001F4C1 The remote directory only needs to serve static files (HTML/images). No PHP required.",
@@ -206,6 +210,11 @@ public class MainForm : Form
     private readonly Guna2CheckBox _chkStartWithWindows = new();
     private readonly Guna2TextBox _txtGitHubToken = new();
     private readonly Guna2TextBox _txtGitHubRepo = new();
+    private readonly Guna2TextBox _txtFbAppToken = new();
+    private readonly PictureBox _picPreview = new();
+    private readonly Label _lblPreviewDomain = new();
+    private readonly Label _lblPreviewTitle = new();
+    private readonly Label _lblPreviewDesc = new();
     private readonly Guna2Button _btnCreate = new();
     private readonly Guna2Button _btnSaveSettings = new();
     private readonly Guna2Button _btnTestGitHub = new();
@@ -724,6 +733,60 @@ public class MainForm : Form
         layout.Controls.Add(statusWrap, 1, statusRow);
         layout.SetColumnSpan(statusWrap, 2);
 
+        // FB Card Preview
+        int prevRow = layout.RowCount;
+        layout.RowCount++;
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var prevCard = new Guna2Panel
+        {
+            BorderRadius = 10,
+            BorderThickness = 1,
+            BorderColor = C_Border,
+            FillColor = C_InputBg,
+            Width = 420,
+            Height = 110,
+            Margin = new Padding(0, 16, 0, 0),
+            Padding = new Padding(10),
+        };
+        _picPreview.Size = new Size(140, 88);
+        _picPreview.Location = new Point(10, 11);
+        _picPreview.SizeMode = PictureBoxSizeMode.Zoom;
+        _picPreview.BackColor = C_Bg;
+
+        _lblPreviewDomain.Location = new Point(162, 12);
+        _lblPreviewDomain.Size = new Size(245, 16);
+        _lblPreviewDomain.Font = new Font("Segoe UI", 8F);
+        _lblPreviewDomain.ForeColor = C_TextMuted;
+
+        _lblPreviewTitle.Location = new Point(162, 30);
+        _lblPreviewTitle.Size = new Size(245, 22);
+        _lblPreviewTitle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+        _lblPreviewTitle.ForeColor = C_Text;
+        _lblPreviewTitle.AutoEllipsis = true;
+
+        _lblPreviewDesc.Location = new Point(162, 54);
+        _lblPreviewDesc.Size = new Size(245, 42);
+        _lblPreviewDesc.Font = new Font("Segoe UI", 8.5F);
+        _lblPreviewDesc.ForeColor = C_TextSec;
+        _lblPreviewDesc.AutoEllipsis = true;
+
+        prevCard.Controls.Add(_picPreview);
+        prevCard.Controls.Add(_lblPreviewDomain);
+        prevCard.Controls.Add(_lblPreviewTitle);
+        prevCard.Controls.Add(_lblPreviewDesc);
+        layout.Controls.Add(new Label
+        {
+            Text = L("preview_label"),
+            AutoSize = true,
+            ForeColor = C_TextSec,
+            Font = new Font("Segoe UI", 9.5F),
+            Anchor = AnchorStyles.Left | AnchorStyles.Top,
+            Margin = new Padding(0, 22, 12, 0),
+        }, 0, prevRow);
+        layout.Controls.Add(prevCard, 1, prevRow);
+        layout.SetColumnSpan(prevCard, 2);
+        UpdatePreview();
+
         int fillRow = layout.RowCount;
         layout.RowCount++;
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -817,6 +880,9 @@ public class MainForm : Form
         // Common fields
         AddFieldRow(layout, L("field_dir"), _txtRemoteDir);
         AddFieldRow(layout, L("field_baseurl"), _txtBaseUrl);
+        _txtFbAppToken.UseSystemPasswordChar = true;
+        _txtFbAppToken.PlaceholderText = "AppID|AppSecret";
+        AddFieldRow(layout, L("field_fb_token"), _txtFbAppToken);
 
         int btnRow = layout.RowCount;
         layout.RowCount++;
@@ -1335,6 +1401,10 @@ public class MainForm : Form
         _btnSaveSettings.Click += BtnSaveSettings_Click;
         _btnTestGitHub.Click += BtnTestGitHub_Click;
         _txtTargetUrl.Leave += TxtTargetUrl_Leave;
+        _txtTargetUrl.TextChanged += (_, _) => UpdatePreview();
+        _txtTitle.TextChanged += (_, _) => UpdatePreview();
+        _txtDescription.TextChanged += (_, _) => UpdatePreview();
+        _txtImageSource.TextChanged += (_, _) => UpdatePreview();
     }
 
     // =========================================================
@@ -1359,6 +1429,7 @@ public class MainForm : Form
             : _settings.Ftp.RemoteBaseDir;
         _chkUseSsl.Checked = _settings.Ftp.UseSsl;
         _txtBaseUrl.Text = _settings.BaseUrl;
+        _txtFbAppToken.Text = _settings.FbAppToken;
     }
 
     private void BtnSaveSettings_Click(object? sender, EventArgs e)
@@ -1392,6 +1463,7 @@ public class MainForm : Form
         _settings.Ftp.UseSsl = _chkUseSsl.Checked;
 
         _settings.BaseUrl = _txtBaseUrl.Text.Trim().TrimEnd('/');
+        _settings.FbAppToken = _txtFbAppToken.Text.Trim();
         SecureConfig.Save(_settings);
         MessageBox.Show(this, L("msg_saved"), L("msg_info"), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
@@ -1581,6 +1653,10 @@ public class MainForm : Form
             if (_settings.UseGitHub)
                 await WaitUntilLiveAsync(entry.PublicLink);
 
+            // Nếu có FB App Token, gọi Graph API scrape ngầm để Facebook nhận OG tags mới ngay
+            if (!string.IsNullOrWhiteSpace(_settings.FbAppToken))
+                await FbScraper.ScrapeAsync(entry.PublicLink, _settings.FbAppToken);
+
             try { Invoke(() => Clipboard.SetText(entry.PublicLink)); } catch { }
             SetBusy(false, L("status_done") + entry.PublicLink);
             ClearInputs();
@@ -1676,5 +1752,37 @@ public class MainForm : Form
     {
         const string chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
         return new string(Enumerable.Range(0, 6).Select(_ => chars[Random.Shared.Next(chars.Length)]).ToArray());
+    }
+
+    private void UpdatePreview()
+    {
+        var domain = Uri.TryCreate(_settings.BaseUrl, UriKind.Absolute, out var u)
+            ? u.Host.ToUpperInvariant()
+            : "PREVIEW";
+        _lblPreviewDomain.Text = domain;
+
+        var title = _txtTitle.Text.Trim();
+        _lblPreviewTitle.Text = title.Length > 0 ? title : (_txtTargetUrl.Text.Trim() is { Length: > 0 } t ? t : "Tiêu đề bài viết");
+        _lblPreviewDesc.Text = _txtDescription.Text.Trim();
+
+        var img = _txtImageSource.Text.Trim();
+        if (string.IsNullOrEmpty(img))
+        {
+            _picPreview.Image = null;
+            return;
+        }
+        if (File.Exists(img))
+        {
+            try { _picPreview.ImageLocation = img; } catch { _picPreview.Image = null; }
+        }
+        else if (img.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                 img.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            _picPreview.ImageLocation = img;
+        }
+        else
+        {
+            _picPreview.Image = null;
+        }
     }
 }

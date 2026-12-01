@@ -11,6 +11,9 @@ public class AppSettings
     public string EncryptedFtpPassword { get; set; } = "";
     public GitHubSettings GitHub { get; set; } = new();
     public string EncryptedGitHubToken { get; set; } = "";
+    public string EncryptedFbAppToken { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string FbAppToken { get; set; } = "";
     public bool UseGitHub { get; set; } = false;
     // null = first run (will default to true), false = user explicitly disabled
     public bool? StartWithWindows { get; set; } = null;
@@ -73,6 +76,20 @@ public static class SecureConfig
             }
         }
 
+        if (!string.IsNullOrEmpty(settings.EncryptedFbAppToken))
+        {
+            try
+            {
+                var encryptedBytes = Convert.FromBase64String(settings.EncryptedFbAppToken);
+                var plainBytes = ProtectedData.Unprotect(encryptedBytes, null, DataProtectionScope.CurrentUser);
+                settings.FbAppToken = Encoding.UTF8.GetString(plainBytes);
+            }
+            catch
+            {
+                settings.FbAppToken = "";
+            }
+        }
+
         return settings;
     }
 
@@ -112,6 +129,13 @@ public static class SecureConfig
             var plainBytes = Encoding.UTF8.GetBytes(settings.GitHub.Token);
             var encryptedBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
             toSave.EncryptedGitHubToken = Convert.ToBase64String(encryptedBytes);
+        }
+
+        if (!string.IsNullOrEmpty(settings.FbAppToken))
+        {
+            var plainBytes = Encoding.UTF8.GetBytes(settings.FbAppToken);
+            var encryptedBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
+            toSave.EncryptedFbAppToken = Convert.ToBase64String(encryptedBytes);
         }
 
         var dir = Path.GetDirectoryName(ConfigPath)!;

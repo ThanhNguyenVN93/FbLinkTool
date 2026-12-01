@@ -20,7 +20,8 @@ public static class OgFetcher
 
     public static async Task<OgData> FetchAsync(string url)
     {
-        var html = await Http.GetStringAsync(url);
+        var fetchUrl = NormalizeFetchUrl(url);
+        var html = await Http.GetStringAsync(fetchUrl);
 
         var title = GetMeta(html, "og:title") ?? GetTitle(html) ?? "";
         var description = GetMeta(html, "og:description") ?? GetMeta(html, "description") ?? "";
@@ -64,6 +65,20 @@ public static class OgFetcher
     {
         var m = Regex.Match(html, @"<title[^>]*>([^<]+)</title>", RegexOptions.IgnoreCase);
         return m.Success ? m.Groups[1].Value : null;
+    }
+
+    private static string NormalizeFetchUrl(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            (uri.Host.Equals("x.com", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals("www.x.com", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals("twitter.com", StringComparison.OrdinalIgnoreCase) ||
+             uri.Host.Equals("www.twitter.com", StringComparison.OrdinalIgnoreCase)))
+        {
+            var builder = new UriBuilder(uri) { Host = "fxtwitter.com" };
+            return builder.Uri.ToString();
+        }
+        return url;
     }
 
     private static string HtmlDecode(string s) => s
