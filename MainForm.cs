@@ -255,6 +255,11 @@ public class MainForm : Form
     public MainForm(bool startMinimized = false)
     {
         _startMinimized = startMinimized;
+        if (_startMinimized)
+        {
+            WindowState = FormWindowState.Minimized;
+            ShowInTaskbar = false;
+        }
         Text = "FB Link Tool";
         Width = 1100;
         Height = 760;
@@ -304,12 +309,12 @@ public class MainForm : Form
         var menu = new ContextMenuStrip();
         var miOpen = new ToolStripMenuItem("Open FB Link Tool");
         miOpen.Font = new Font(miOpen.Font, FontStyle.Bold);
-        miOpen.Click += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+        miOpen.Click += (_, _) => { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); };
 
         var miQuick = new ToolStripMenuItem("Quick Create from Clipboard (Ctrl+Shift+L)");
         miQuick.Click += (_, _) =>
         {
-            Show(); WindowState = FormWindowState.Normal; Activate(); SelectPage(0);
+            ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); SelectPage(0);
             try
             {
                 if (Clipboard.ContainsText())
@@ -368,7 +373,7 @@ public class MainForm : Form
         menu.Items.Add(miExit);
         _trayIcon.ContextMenuStrip = menu;
 
-        _trayIcon.DoubleClick += (_, _) => { Show(); WindowState = FormWindowState.Normal; Activate(); };
+        _trayIcon.DoubleClick += (_, _) => { ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate(); };
         _trayIcon.BalloonTipClicked += TrayBalloon_Clicked;
     }
 
@@ -378,7 +383,7 @@ public class MainForm : Form
     {
         if (_pendingRelease == null) return;
         var rel = _pendingRelease;
-        Show(); WindowState = FormWindowState.Normal; Activate();
+        ShowInTaskbar = true; Show(); WindowState = FormWindowState.Normal; Activate();
         using var dlg = new UpdateForm(rel);
         dlg.ShowDialog(this);
     }
@@ -419,12 +424,13 @@ public class MainForm : Form
         _trayIcon.ShowBalloonTip(8000);
     }
 
-    protected override void OnShown(EventArgs e)
+    protected override void SetVisibleCore(bool value)
     {
-        base.OnShown(e);
-        if (_startMinimized)
+        if (_startMinimized && !IsHandleCreated)
         {
-            Hide();
+            CreateHandle();
+            value = false;
+            _startMinimized = false;
             _trayIcon.BalloonTipTitle = "FB Link Tool";
             _trayIcon.BalloonTipText = _lang == "vi"
                 ? "Đang chạy nền. Nhấp đúp vào biểu tượng để mở."
@@ -432,6 +438,7 @@ public class MainForm : Form
             _trayIcon.BalloonTipIcon = ToolTipIcon.Info;
             _trayIcon.ShowBalloonTip(4000);
         }
+        base.SetVisibleCore(value);
     }
 
     protected override void OnResize(EventArgs e)
