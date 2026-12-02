@@ -108,6 +108,14 @@ public class LinkStore
         }
     }
 
+    public LinkEntry? FindByTargetUrl(string targetUrl)
+    {
+        lock (_lock)
+        {
+            return LoadCore().FirstOrDefault(e => e.TargetUrl.Equals(targetUrl, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
     private List<LinkEntry> LoadCore()
     {
         if (!File.Exists(_path)) return new List<LinkEntry>();

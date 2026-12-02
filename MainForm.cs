@@ -107,6 +107,8 @@ public class MainForm : Form
             ["msg_no_ftp"] = "Vui lòng cấu hình GitHub hoặc FTP ở tab Cấu hình trước.",
             ["msg_no_ftp_title"] = "Thiếu cấu hình",
             ["msg_slug_exists"] = "Slug đã tồn tại, vui lòng chọn slug khác.",
+            ["msg_url_exists_title"] = "URL đã tồn tại",
+            ["msg_url_exists"] = "URL đích này đã có link: {0}\n\nBạn có muốn tiếp tục tạo link mới không?\n(Chọn No để copy link đã có)",
             ["status_img"] = "⏳  Đang xử lý ảnh...",
             ["status_upload"] = "\U0001F4E4  Đang upload lên host...",
             ["status_done"] = "✅  Xong! Đã copy link: ",
@@ -178,6 +180,8 @@ public class MainForm : Form
             ["msg_no_ftp"] = "Please configure GitHub or FTP in the Upload Settings tab first.",
             ["msg_no_ftp_title"] = "Missing configuration",
             ["msg_slug_exists"] = "This slug already exists. Please choose a different one.",
+            ["msg_url_exists_title"] = "URL already exists",
+            ["msg_url_exists"] = "This target URL already has a link: {0}\n\nDo you want to create a new link anyway?\n(Select No to copy the existing link)",
             ["status_img"] = "⏳  Processing image...",
             ["status_upload"] = "\U0001F4E4  Uploading to host via FTP...",
             ["status_done"] = "✅  Done! Link copied: ",
@@ -242,6 +246,11 @@ public class MainForm : Form
     private readonly Guna2DataGridView _grid = new();
     private readonly Guna2ProgressBar _progress = new();
     private readonly Label _lblStatus = new();
+    private readonly Guna2Panel _resultPanel = new();
+    private readonly Label _lblResultLink = new();
+    private readonly Guna2Button _btnResultCopy = new();
+    private readonly Guna2Button _btnResultOpen = new();
+    private string _lastCreatedLink = "";
     private readonly ToolTip _tip = new() { AutoPopDelay = 8000, InitialDelay = 400, ReshowDelay = 200, ShowAlways = true };
     private readonly List<(Control Control, string Text)> _pendingTips = new();
 
@@ -270,9 +279,7 @@ public class MainForm : Form
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
 
         // App icon
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Resources", "app.ico");
-        if (File.Exists(iconPath))
-            Icon = new Icon(iconPath);
+        Icon = LoadAppIcon();
 
         _settings = SecureConfig.Load();
         var localDataDir = Path.Combine(
@@ -299,10 +306,24 @@ public class MainForm : Form
         CheckGitHubTokenExpiry();
     }
 
-    private void InitTrayIcon()
+    private static Icon LoadAppIcon()
     {
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Resources", "app.ico");
-        _trayIcon.Icon = File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application;
+        if (File.Exists(iconPath))
+            return new Icon(iconPath);
+        try
+        {
+            var exe = Environment.ProcessPath ?? Application.ExecutablePath;
+            if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                return Icon.ExtractAssociatedIcon(exe) ?? SystemIcons.Application;
+        }
+        catch { }
+        return SystemIcons.Application;
+    }
+
+    private void InitTrayIcon()
+    {
+        _trayIcon.Icon = Icon ?? LoadAppIcon();
         _trayIcon.Text = "FB Link Tool";
         _trayIcon.Visible = true;
 
@@ -789,17 +810,51 @@ public class MainForm : Form
     private Panel BuildCreatePage()
     {
         var card = CreateCard();
+        var outerLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 0,
+            AutoSize = false,
+        };
+
+        AddHeader(outerLayout, L("create_title"), L("create_sub"));
+
+        var splitLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            Margin = new Padding(0, 8, 0, 0),
+        };
+        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
+        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        splitLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var grpInfo = new Guna2GroupBox
+        {
+            Text = _lang == "vi" ? "Thông tin link" : "Link Details",
+            Dock = DockStyle.Fill,
+            BorderRadius = 10,
+            BorderThickness = 1,
+            BorderColor = C_Border,
+            FillColor = C_Card,
+            CustomBorderColor = C_Border,
+            Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold),
+            ForeColor = C_Text,
+            Margin = new Padding(0, 0, 10, 0),
+            Padding = new Padding(14, 42, 14, 14),
+        };
+
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 3,
             AutoSize = false,
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 180));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
-
-        AddHeader(layout, L("create_title"), L("create_sub"));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
 
         var btnBrowse = new Guna2Button();
         var btnRandom = new Guna2Button();
@@ -882,38 +937,81 @@ public class MainForm : Form
         RegisterTip(_cmbDelay, _lang == "vi" ? "Thời gian chờ (giây) trước khi chuyển hướng người dùng sang URL đích." : "Delay in seconds before redirecting visitors to the target URL.");
         RegisterTip(_chkCleanUrl, _lang == "vi" ? "Tự động xóa fbclid, gclid, utm_*, s, t, si... khỏi URL đích." : "Automatically strips fbclid, gclid, utm_*, s, t, si... from target URL.");
 
-        // Action button
-        int actionRow = layout.RowCount;
-        layout.RowCount++;
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Margin = new Padding(0, 22, 0, 0) };
-        StylePrimaryButton(_btnCreate, L("btn_create"));
-        _btnCreate.Width = 220;
-        _btnCreate.Height = 46;
-        StyleSecondaryButton(_btnBulk, _lang == "vi" ? "📦  Tạo hàng loạt" : "📦  Bulk Create");
-        _btnBulk.Height = 46;
-        _btnBulk.Width = 170;
-        _btnBulk.Margin = new Padding(10, 0, 0, 0);
-        actionWrap.Controls.Add(_btnCreate);
-        actionWrap.Controls.Add(_btnBulk);
-        layout.Controls.Add(actionWrap, 1, actionRow);
-        layout.SetColumnSpan(actionWrap, 2);
-        RegisterTip(_btnCreate, _lang == "vi"
-            ? "Xử lý ảnh, tạo trang HTML với đầy đủ OG tags và upload lên GitHub Pages / FTP. Link được copy tự động sau khi xong."
-            : "Process image, build a static HTML page with full OG tags, upload to GitHub Pages / FTP, and auto-copy the link.");
-        RegisterTip(_btnBulk, _lang == "vi"
-            ? "Tạo nhiều link cùng lúc từ danh sách URL (mỗi dòng 1 URL)."
-            : "Create multiple links at once from a list of URLs (one per line).");
+        grpInfo.Controls.Add(layout);
+
+        var grpPublish = new Guna2GroupBox
+        {
+            Text = _lang == "vi" ? "Xem trước & Xuất bản" : "Preview & Publish",
+            Dock = DockStyle.Fill,
+            BorderRadius = 10,
+            BorderThickness = 1,
+            BorderColor = C_Border,
+            FillColor = C_Card,
+            CustomBorderColor = C_Border,
+            Font = new Font("Segoe UI Semibold", 10F, FontStyle.Bold),
+            ForeColor = C_Text,
+            Margin = new Padding(10, 0, 0, 0),
+            Padding = new Padding(14, 42, 14, 14),
+        };
+
+        var rightLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 1,
+            RowCount = 4,
+        };
+        rightLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        // FB Card Preview
+        var prevCard = new Guna2Panel
+        {
+            BorderRadius = 10,
+            BorderThickness = 1,
+            BorderColor = C_Border,
+            FillColor = C_InputBg,
+            Dock = DockStyle.Top,
+            Height = 110,
+            Margin = new Padding(0, 0, 0, 14),
+            Padding = new Padding(10),
+        };
+        _picPreview.Size = new Size(130, 88);
+        _picPreview.Location = new Point(10, 11);
+        _picPreview.SizeMode = PictureBoxSizeMode.Zoom;
+        _picPreview.BackColor = C_Bg;
+
+        _lblPreviewDomain.Location = new Point(150, 12);
+        _lblPreviewDomain.Size = new Size(220, 16);
+        _lblPreviewDomain.Font = new Font("Segoe UI", 8F);
+        _lblPreviewDomain.ForeColor = C_TextMuted;
+
+        _lblPreviewTitle.Location = new Point(150, 30);
+        _lblPreviewTitle.Size = new Size(220, 22);
+        _lblPreviewTitle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+        _lblPreviewTitle.ForeColor = C_Text;
+        _lblPreviewTitle.AutoEllipsis = true;
+
+        _lblPreviewDesc.Location = new Point(150, 54);
+        _lblPreviewDesc.Size = new Size(220, 42);
+        _lblPreviewDesc.Font = new Font("Segoe UI", 8.5F);
+        _lblPreviewDesc.ForeColor = C_TextSec;
+        _lblPreviewDesc.AutoEllipsis = true;
+
+        prevCard.Controls.Add(_picPreview);
+        prevCard.Controls.Add(_lblPreviewDomain);
+        prevCard.Controls.Add(_lblPreviewTitle);
+        prevCard.Controls.Add(_lblPreviewDesc);
+        rightLayout.Controls.Add(prevCard, 0, 0);
 
         // Status
-        int statusRow = layout.RowCount;
-        layout.RowCount++;
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var statusWrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 14, 0, 0) };
+        var statusWrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
         _progress.Style = ProgressBarStyle.Marquee;
         _progress.Height = 5;
         _progress.Dock = DockStyle.Top;
-        _progress.Margin = new Padding(0, 0, 0, 10);
+        _progress.Margin = new Padding(0, 0, 0, 8);
         _progress.ProgressColor = C_Accent;
         _progress.ProgressColor2 = Color.FromArgb(0x10, 0xB9, 0x81);
         _progress.BorderRadius = 3;
@@ -924,61 +1022,93 @@ public class MainForm : Form
         _lblStatus.Text = L("status_ready");
         statusWrap.Controls.Add(_progress);
         statusWrap.Controls.Add(_lblStatus);
-        layout.Controls.Add(statusWrap, 1, statusRow);
-        layout.SetColumnSpan(statusWrap, 2);
+        rightLayout.Controls.Add(statusWrap, 0, 1);
 
-        // FB Card Preview
-        int prevRow = layout.RowCount;
-        layout.RowCount++;
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var prevCard = new Guna2Panel
+        // Result banner (shown after a link is created)
+        _resultPanel.BorderRadius = 8;
+        _resultPanel.BorderThickness = 1;
+        _resultPanel.BorderColor = Color.FromArgb(0x10, 0xB9, 0x81);
+        _resultPanel.FillColor = Color.FromArgb(0xEC, 0xFD, 0xF5);
+        _resultPanel.Dock = DockStyle.Top;
+        _resultPanel.Height = 44;
+        _resultPanel.Margin = new Padding(0, 0, 0, 12);
+        _resultPanel.Padding = new Padding(12, 7, 10, 7);
+        _resultPanel.Visible = false;
+
+        _lblResultLink.AutoEllipsis = true;
+        _lblResultLink.Dock = DockStyle.Fill;
+        _lblResultLink.TextAlign = ContentAlignment.MiddleLeft;
+        _lblResultLink.Font = new Font("Segoe UI", 9.5F, FontStyle.Bold);
+        _lblResultLink.ForeColor = Color.FromArgb(0x06, 0x5F, 0x46);
+        _lblResultLink.BackColor = Color.Transparent;
+        _lblResultLink.Cursor = Cursors.Hand;
+        _lblResultLink.Click += (_, _) => OpenUrl(_lastCreatedLink);
+
+        _btnResultCopy.Text = "Copy";
+        _btnResultCopy.BorderRadius = 6;
+        _btnResultCopy.FillColor = Color.FromArgb(0x10, 0xB9, 0x81);
+        _btnResultCopy.ForeColor = Color.White;
+        _btnResultCopy.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+        _btnResultCopy.Width = 64;
+        _btnResultCopy.Dock = DockStyle.Right;
+        _btnResultCopy.Margin = new Padding(6, 0, 0, 0);
+        _btnResultCopy.Cursor = Cursors.Hand;
+        _btnResultCopy.Click += (_, _) =>
         {
-            BorderRadius = 10,
-            BorderThickness = 1,
-            BorderColor = C_Border,
-            FillColor = C_InputBg,
-            Width = 420,
-            Height = 110,
-            Margin = new Padding(0, 16, 0, 0),
-            Padding = new Padding(10),
+            if (string.IsNullOrEmpty(_lastCreatedLink)) return;
+            try
+            {
+                Clipboard.SetText(_lastCreatedLink);
+                _lblStatus.Text = L("status_done") + _lastCreatedLink;
+            }
+            catch { }
         };
-        _picPreview.Size = new Size(140, 88);
-        _picPreview.Location = new Point(10, 11);
-        _picPreview.SizeMode = PictureBoxSizeMode.Zoom;
-        _picPreview.BackColor = C_Bg;
 
-        _lblPreviewDomain.Location = new Point(162, 12);
-        _lblPreviewDomain.Size = new Size(245, 16);
-        _lblPreviewDomain.Font = new Font("Segoe UI", 8F);
-        _lblPreviewDomain.ForeColor = C_TextMuted;
+        _btnResultOpen.Text = _lang == "vi" ? "Mở" : "Open";
+        _btnResultOpen.BorderRadius = 6;
+        _btnResultOpen.BorderThickness = 1;
+        _btnResultOpen.BorderColor = Color.FromArgb(0x10, 0xB9, 0x81);
+        _btnResultOpen.FillColor = Color.White;
+        _btnResultOpen.ForeColor = Color.FromArgb(0x06, 0x5F, 0x46);
+        _btnResultOpen.Font = new Font("Segoe UI", 8.5F, FontStyle.Bold);
+        _btnResultOpen.Width = 56;
+        _btnResultOpen.Dock = DockStyle.Right;
+        _btnResultOpen.Cursor = Cursors.Hand;
+        _btnResultOpen.Click += (_, _) => OpenUrl(_lastCreatedLink);
 
-        _lblPreviewTitle.Location = new Point(162, 30);
-        _lblPreviewTitle.Size = new Size(245, 22);
-        _lblPreviewTitle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
-        _lblPreviewTitle.ForeColor = C_Text;
-        _lblPreviewTitle.AutoEllipsis = true;
+        _resultPanel.Controls.Add(_lblResultLink);
+        _resultPanel.Controls.Add(_btnResultCopy);
+        _resultPanel.Controls.Add(_btnResultOpen);
+        rightLayout.Controls.Add(_resultPanel, 0, 2);
 
-        _lblPreviewDesc.Location = new Point(162, 54);
-        _lblPreviewDesc.Size = new Size(245, 42);
-        _lblPreviewDesc.Font = new Font("Segoe UI", 8.5F);
-        _lblPreviewDesc.ForeColor = C_TextSec;
-        _lblPreviewDesc.AutoEllipsis = true;
+        // Action buttons
+        var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        StylePrimaryButton(_btnCreate, L("btn_create"));
+        _btnCreate.Width = 175;
+        _btnCreate.Height = 44;
+        StyleSecondaryButton(_btnBulk, _lang == "vi" ? "📦  Tạo hàng loạt" : "📦  Bulk Create");
+        _btnBulk.Height = 44;
+        _btnBulk.Width = 150;
+        _btnBulk.Margin = new Padding(8, 0, 0, 0);
+        actionWrap.Controls.Add(_btnCreate);
+        actionWrap.Controls.Add(_btnBulk);
+        rightLayout.Controls.Add(actionWrap, 0, 3);
+        RegisterTip(_btnCreate, _lang == "vi"
+            ? "Xử lý ảnh, tạo trang HTML với đầy đủ OG tags và upload lên GitHub Pages / FTP. Link được copy tự động sau khi xong."
+            : "Process image, build a static HTML page with full OG tags, upload to GitHub Pages / FTP, and auto-copy the link.");
+        RegisterTip(_btnBulk, _lang == "vi"
+            ? "Tạo nhiều link cùng lúc từ danh sách URL (mỗi dòng 1 URL)."
+            : "Create multiple links at once from a list of URLs (one per line).");
 
-        prevCard.Controls.Add(_picPreview);
-        prevCard.Controls.Add(_lblPreviewDomain);
-        prevCard.Controls.Add(_lblPreviewTitle);
-        prevCard.Controls.Add(_lblPreviewDesc);
-        layout.Controls.Add(new Label
-        {
-            Text = L("preview_label"),
-            AutoSize = true,
-            ForeColor = C_TextSec,
-            Font = new Font("Segoe UI", 9.5F),
-            Anchor = AnchorStyles.Left | AnchorStyles.Top,
-            Margin = new Padding(0, 22, 12, 0),
-        }, 0, prevRow);
-        layout.Controls.Add(prevCard, 1, prevRow);
-        layout.SetColumnSpan(prevCard, 2);
+        grpPublish.Controls.Add(rightLayout);
+
+        splitLayout.Controls.Add(grpInfo, 0, 0);
+        splitLayout.Controls.Add(grpPublish, 1, 0);
+        int splitRow = outerLayout.RowCount;
+        outerLayout.RowCount++;
+        outerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        outerLayout.Controls.Add(splitLayout, 0, splitRow);
+
         UpdatePreview();
 
         int fillRow = layout.RowCount;
@@ -986,7 +1116,7 @@ public class MainForm : Form
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, fillRow);
 
-        card.Controls.Add(layout);
+        card.Controls.Add(outerLayout);
         return card;
     }
 
@@ -1945,6 +2075,22 @@ public class MainForm : Form
         }
         targetUrl = _chkCleanUrl.Checked ? CleanTrackingParams(targetUrl) : targetUrl;
         targetUrl = AppendUtm(targetUrl, _txtUtmCampaign.Text.Trim());
+        if (!isEditing && _store.FindByTargetUrl(targetUrl) is { } existingEntry)
+        {
+            var res = MessageBox.Show(
+                this,
+                string.Format(L("msg_url_exists"), existingEntry.PublicLink),
+                L("msg_url_exists_title"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (res != DialogResult.Yes)
+            {
+                Clipboard.SetText(existingEntry.PublicLink);
+                _lblStatus.Text = L("status_copied") + " " + existingEntry.PublicLink;
+                return;
+            }
+        }
         DateTime? expiresAt = _chkExpiry.Checked ? _dtpExpiry.Value.Date.AddDays(1).AddSeconds(-1) : null;
         int delaySec = _cmbDelay.SelectedIndex switch { 0 => 0, 2 => 3, _ => 1 };
 
@@ -2032,6 +2178,9 @@ public class MainForm : Form
                 await FbScraper.ScrapeAsync(entry.PublicLink, _settings.FbAppToken);
 
             try { Invoke(() => Clipboard.SetText(entry.PublicLink)); } catch { }
+            _lastCreatedLink = entry.PublicLink;
+            _lblResultLink.Text = "✅  " + entry.PublicLink;
+            _resultPanel.Visible = true;
             SetBusy(false, L("status_done") + entry.PublicLink);
             ClearInputs();
         }
@@ -2124,6 +2273,7 @@ public class MainForm : Form
 
     private void SetBusy(bool busy, string status)
     {
+        if (busy) _resultPanel.Visible = false;
         _progress.Visible = busy;
         _btnCreate.Enabled = !busy;
         _btnBulk.Enabled = !busy;
