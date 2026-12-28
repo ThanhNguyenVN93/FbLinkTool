@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FB Link Tool</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">FB</span>
+      <span class="brand-name">FB Link Tool</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btnSidePanel" class="icon-btn" title="Mở Side Panel">◫</button>
+      <button id="btnThemeQuick" class="icon-btn" title="Dark / Light">◐</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="create" data-i18n="tab_create">Tạo Link</button>
+    <button class="tab" data-tab="history" data-i18n="tab_history">Lịch sử</button>
+    <button class="tab" data-tab="settings" data-i18n="tab_settings">Cài đặt</button>
+  </nav>
+
+  <main>
+    <!-- CREATE TAB -->
+    <section id="panel-create" class="panel active">
+      <div class="field">
+        <div class="label-row">
+          <label for="txtUrl" data-i18n="lbl_url">URL gốc</label>
+          <div class="mini-actions">
+            <button id="btnGrabTab" class="btn-mini" type="button" data-i18n="btn_grab_tab">Lấy tab hiện tại</button>
+            <button id="btnFetchOg" class="btn-mini primary" type="button" data-i18n="btn_fetch_og">Lấy OG</button>
+          </div>
+        </div>
+        <input id="txtUrl" type="text" placeholder="https://example.com/bai-viet" />
+      </div>
+
+      <div id="ogFields">
+        <div class="field">
+          <label for="txtTitle" data-i18n="lbl_title">Tiêu đề (og:title)</label>
+          <input id="txtTitle" type="text" placeholder="Tiêu đề hiển thị trên Facebook" />
+        </div>
+
+        <div class="field">
+          <label for="txtDesc" data-i18n="lbl_desc">Mô tả (og:description)</label>
+          <textarea id="txtDesc" rows="2" placeholder="Mô tả ngắn..."></textarea>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="txtImage" data-i18n="lbl_img">Ảnh Thumbnail (URL hoặc chọn file)</label>
+            <button id="btnBrowseImg" class="btn-mini" type="button" data-i18n="btn_browse">Chọn ảnh...</button>
+            <input id="fileImg" type="file" accept="image/*" hidden />
+          </div>
+          <input id="txtImage" type="text" placeholder="https://... hoặc chọn file từ máy" />
+          <div id="imgPreviewWrap" class="img-preview hidden">
+            <img id="imgPreview" alt="Preview" />
+            <button id="btnClearImg" type="button" class="clear-img" title="Xóa ảnh">×</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="txtSlug" data-i18n="lbl_slug">Slug tùy chỉnh (trống = random)</label>
+          <input id="txtSlug" type="text" placeholder="vd: tin-hot-123" />
+        </div>
+        <div class="field">
+          <label for="numDelay" data-i18n="lbl_delay">Chuyển hướng (giây)</label>
+          <input id="numDelay" type="number" min="0" max="30" value="1" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="txtExpires" data-i18n="lbl_expires">Hết hạn (tùy chọn)</label>
+        <input id="txtExpires" type="datetime-local" />
+      </div>
+
+      <label class="checkbox-row">
+        <input id="chkQuick" type="checkbox" />
+        <span data-i18n="lbl_quick">Chế độ Quick Redirect (chỉ chuyển hướng, bỏ qua OG/ảnh)</span>
+      </label>
+
+      <div class="btn-row">
+        <button id="btnCreate" class="btn-primary" type="button" data-i18n="btn_create">Tạo &amp; Upload</button>
+        <button id="btnCancelEdit" class="btn-secondary hidden" type="button" data-i18n="btn_cancel_edit">Hủy sửa</button>
+      </div>
+
+      <div id="resultBox" class="result-box hidden">
+        <div id="resultLink" class="result-link"></div>
+        <div class="result-actions">
+          <button id="btnResCopy" class="btn-mini primary" type="button" data-i18n="btn_copy">Copy</button>
+          <button id="btnResOpen" class="btn-mini" type="button" data-i18n="btn_open">Mở</button>
+          <button id="btnResDebug" class="btn-mini" type="button" data-i18n="btn_debug">FB Debug</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY TAB -->
+    <section id="panel-history" class="panel">
+      <div class="history-toolbar">
+        <input id="txtSearch" type="text" placeholder="Tìm theo slug, tiêu đề, URL..." />
+        <select id="selTag">
+          <option value="" data-i18n="all_tags">Tất cả tag</option>
+        </select>
+      </div>
+      <div class="history-actions">
+        <button id="btnSync" class="btn-mini primary" type="button" data-i18n="btn_sync">Đồng bộ</button>
+        <button id="btnBio" class="btn-mini" type="button" data-i18n="btn_bio">Tạo Bio Page</button>
+        <button id="btnCleanExp" class="btn-mini" type="button" data-i18n="btn_clean_exp">Dọn hết hạn</button>
+        <button id="btnExport" class="btn-mini" type="button" data-i18n="btn_export">Xuất JSON</button>
+        <button id="btnImport" class="btn-mini" type="button" data-i18n="btn_import">Nhập JSON</button>
+        <input id="fileImport" type="file" accept="application/json,.json" hidden />
+      </div>
+      <div id="historyList" class="history-list"></div>
+    </section>
+
+    <!-- SETTINGS TAB -->
+    <section id="panel-settings" class="panel">
+      <div class="field">
+        <label for="cfgToken" data-i18n="lbl_gh_token">GitHub Token (PAT)</label>
+        <div class="input-group">
+          <input id="cfgToken" type="password" placeholder="ghp_... hoặc github_pat_..." />
+          <button id="btnToggleToken" class="btn-mini" type="button">👁</button>
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="cfgOwner" data-i18n="lbl_gh_owner">GitHub Owner</label>
+          <input id="cfgOwner" type="text" placeholder="username" />
+        </div>
+        <div class="field">
+          <label for="cfgRepo" data-i18n="lbl_gh_repo">Repository</label>
+          <input id="cfgRepo" type="text" placeholder="username.github.io" />
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field">
+          <label for="cfgBasePath" data-i18n="lbl_gh_path">Thư mục lưu (Base Path)</label>
+          <input id="cfgBasePath" type="text" placeholder="go" />
+        </div>
+        <div class="field">
+          <label for="cfgBaseUrl" data-i18n="lbl_base_url">Base URL công khai</label>
+          <input id="cfgBaseUrl" type="text" placeholder="https://user.github.io/go" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="cfgFbToken" data-i18n="lbl_fb_token">FB App Token (tùy chọn: AppID|AppSecret)</label>
+        <input id="cfgFbToken" type="password" placeholder="123456|abcdef..." />
+      </div>
+      <div class="field">
+        <label for="cfgGaId" data-i18n="lbl_ga_id">Google Analytics ID (tùy chọn)</label>
+        <input id="cfgGaId" type="text" placeholder="G-XXXXXXXXXX" />
+      </div>
+
+      <div class="row-2">
+        <label class="checkbox-row">
+          <input id="cfgDark" type="checkbox" />
+          <span data-i18n="lbl_dark">Dark Mode</span>
+        </label>
+        <div class="field inline-lang">
+          <label for="cfgLang" data-i18n="lbl_lang">Ngôn ngữ</label>
+          <select id="cfgLang">
+            <option value="vi">Tiếng Việt</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="btn-row">
+        <button id="btnTestConn" class="btn-secondary" type="button" data-i18n="btn_test">Kiểm tra kết nối</button>
+        <button id="btnSaveCfg" class="btn-primary" type="button" data-i18n="btn_save">Lưu cài đặt</button>
+      </div>
+    </section>
+  </main>
+
+  <footer id="statusBar" class="statusbar">Sẵn sàng.</footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

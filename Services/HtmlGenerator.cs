@@ -124,6 +124,31 @@ public static class HtmlGenerator
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Generates a lightweight redirect-only HTML page without Open Graph scraping or thumbnail images.
+    /// </summary>
+    public static string BuildMinimalRedirectHtml(string targetUrl)
+    {
+        if (!LinkStore.IsSafeHttpUrl(targetUrl))
+            throw new ArgumentException("TargetUrl must be an http:// or https:// URL.", nameof(targetUrl));
+
+        var safeUrl = WebUtility.HtmlEncode(targetUrl);
+        var jsUrl = System.Text.Json.JsonSerializer.Serialize(targetUrl);
+
+        var sb = new StringBuilder();
+        sb.AppendLine("<!DOCTYPE html>");
+        sb.AppendLine("<html lang=\"vi\">");
+        sb.AppendLine("<head>");
+        sb.AppendLine("<meta charset=\"UTF-8\">");
+        sb.AppendLine($"<meta http-equiv=\"refresh\" content=\"0; url={safeUrl}\">");
+        sb.AppendLine($"<script>window.location.replace({jsUrl});</script>");
+        sb.AppendLine("<title>Redirecting...</title>");
+        sb.AppendLine("</head>");
+        sb.AppendLine($"<body>Redirecting to <a href=\"{safeUrl}\">{safeUrl}</a>...</body>");
+        sb.AppendLine("</html>");
+        return sb.ToString();
+    }
+
     public static string BuildBioHtml(string title, IEnumerable<LinkEntry> links)
     {
         string E(string s) => WebUtility.HtmlEncode(s ?? "");

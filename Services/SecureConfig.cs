@@ -20,6 +20,9 @@ public class AppSettings
     // null = first run (will default to true), false = user explicitly disabled
     public bool? StartWithWindows { get; set; } = null;
     public bool StartMinimized { get; set; } = true;
+    public bool IsDarkMode { get; set; } = false;
+    public string Language { get; set; } = "vi";
+    public bool QuickRedirect { get; set; } = false;
 }
 
 /// <summary>
@@ -121,6 +124,9 @@ public static class SecureConfig
             },
             StartWithWindows = settings.StartWithWindows,
             StartMinimized = settings.StartMinimized,
+            IsDarkMode = settings.IsDarkMode,
+            Language = settings.Language,
+            QuickRedirect = settings.QuickRedirect,
         };
 
         if (!string.IsNullOrEmpty(settings.Ftp.Password))

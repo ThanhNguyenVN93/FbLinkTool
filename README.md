@@ -15,6 +15,9 @@ When you share a URL on Facebook, the thumbnail often fails to load due to hotli
 - **Link history** — view, copy, open in browser, debug on Facebook, or delete any previously created link
 - **Facebook Debugger shortcut** — one-click button to open the FB Sharing Debugger for any link
 - **Secure credential storage** — GitHub token and FTP password are encrypted with Windows DPAPI (never stored in plaintext)
+- **Auto-clean spaced URLs & liveness check** — strips accidental/obfuscated whitespace (e.g. `https:/ /example . com`) and checks DNS + HTTP `HEAD` reachability before uploading
+- **Quick Redirect mode** — optional lightweight redirect-only mode that skips OG scraping and thumbnail upload
+- **Headless CLI mode** — pass a URL directly to `FbLinkTool.exe "<url>"` to clean, verify, upload, save to history, and copy the shortlink to the clipboard without opening the GUI
 - **Bilingual UI** — full Vietnamese and English interface with one-click toggle
 - **Dark / Light theme**
 
@@ -149,6 +152,18 @@ the static page → sees correct OG tags + accessible image
 - **Token expiry** — GitHub PATs expire (90-day expiry recommended). Renew the token and update it in Settings before it expires
 - **GitHub Pages first deploy** — the very first deploy of a new repository can take 1–3 minutes. The app waits automatically and notifies you when the link is live
 - **Custom slug** — you can type a custom slug (letters, numbers, hyphens, underscores) or leave it blank for a random 6-character slug
+
+---
+
+## CLI Usage
+
+You can create a quick redirect shortlink directly from the command line (even while the GUI tray app is running):
+
+```powershell
+FbLinkTool.exe "https:/ /example . com/article"
+```
+
+The CLI will strip whitespace, validate the host and liveness (DNS + HTTP `HEAD`), generate a random 6-character slug, upload a minimal redirect page using your saved GitHub Pages / FTP configuration, record it in Link History, and copy the shortlink to your clipboard.
 
 ---
 
