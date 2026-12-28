@@ -15,12 +15,24 @@ public class MainForm : Form
     [DllImport("user32.dll")]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     private const int WM_SETREDRAW = 0x000B;
+    private const int WS_EX_COMPOSITED = 0x02000000;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_COMPOSITED;
+            return cp;
+        }
+    }
     private const int WM_HOTKEY = 0x0312;
     private const int HOTKEY_ID = 9001;
 
     // ---- State ----
     private bool _isDark;
     private string _lang = "vi";
+    private LocalSyncServer? _syncServer;
 
     // ---- Theme colors (computed from _isDark) ----
     private Color C_Bg => _isDark ? Color.FromArgb(0x0F, 0x17, 0x2A) : Color.FromArgb(0xF1, 0xF5, 0xF9);
@@ -119,6 +131,9 @@ public class MainForm : Form
             ["status_deleting"] = "\U0001F5D1️  Đang xoá trên host...",
             ["status_deleted"] = "✅  Đã xoá thành công.",
             ["status_del_err"] = "❌  Lỗi khi xoá.",
+            ["status_checking_url"] = "⏳  Đang kiểm tra link đích...",
+            ["msg_url_dead_title"] = "Link đích không phản hồi",
+            ["msg_url_dead"] = "Không thể truy cập URL đích: {0}\n\nBạn vẫn muốn tiếp tục tạo shortlink không?",
         },
         ["en"] = new()
         {
@@ -192,6 +207,9 @@ public class MainForm : Form
             ["status_deleting"] = "\U0001F5D1️  Deleting from host...",
             ["status_deleted"] = "✅  Deleted successfully.",
             ["status_del_err"] = "❌  Error while deleting.",
+            ["status_checking_url"] = "⏳  Checking target URL...",
+            ["msg_url_dead_title"] = "Target URL unreachable",
+            ["msg_url_dead"] = "Target URL check failed: {0}\n\nDo you want to create the shortlink anyway?",
         },
     };
 
@@ -218,6 +236,7 @@ public class MainForm : Form
     private readonly DateTimePicker _dtpExpiry = new();
     private readonly ComboBox _cmbDelay = new();
     private readonly Guna2CheckBox _chkCleanUrl = new();
+    private readonly Guna2CheckBox _chkQuickRedirect = new();
     private readonly Guna2TextBox _txtHistorySearch = new();
     private string? _editingSlug;
     private readonly Guna2TextBox _txtFtpHost = new();
@@ -270,9 +289,9 @@ public class MainForm : Form
             ShowInTaskbar = false;
         }
         Text = "FB Link Tool";
-        Width = 1100;
+        Width = 1180;
         Height = 760;
-        MinimumSize = new Size(960, 640);
+        MinimumSize = new Size(1080, 680);
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10F);
         DoubleBuffered = true;
@@ -282,9 +301,17 @@ public class MainForm : Form
         Icon = LoadAppIcon();
 
         _settings = SecureConfig.Load();
+        _isDark = _settings.IsDarkMode;
+        _lang = _settings.Language is "en" or "vi" ? _settings.Language : "vi";
         var localDataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FbLinkTool");
         _store = new LinkStore(Path.Combine(localDataDir, "links.json"));
+        _syncServer = new LocalSyncServer(_store, () =>
+        {
+            try { if (!IsDisposed && IsHandleCreated) BeginInvoke(ReloadHistory); } catch { }
+        });
+        _syncServer.Start();
+        try { ExtensionExtractor.ExtractToAppData(); } catch { }
 
         Controls.Add(_root);
         BuildUi();
@@ -294,12 +321,16 @@ public class MainForm : Form
         SelectPage(0);
         InitTrayIcon();
 
-        // First run: auto-enable startup with Windows
+        // First run: auto-enable startup with Windows; if already enabled, sync current exe path
         if (_settings.StartWithWindows == null)
         {
             _settings.StartWithWindows = true;
             StartupService.SetEnabled(true, _settings.StartMinimized);
             SecureConfig.Save(_settings);
+        }
+        else if (_settings.StartWithWindows == true)
+        {
+            StartupService.SetEnabled(true, _settings.StartMinimized);
         }
 
         _ = StartupUpdateCheckAsync();
@@ -363,6 +394,17 @@ public class MainForm : Form
             }
         };
 
+        var miExtFolder = new ToolStripMenuItem("Open Extension Folder");
+        miExtFolder.Click += (_, _) =>
+        {
+            try
+            {
+                var dir = ExtensionExtractor.ExtractToAppData();
+                System.Diagnostics.Process.Start("explorer.exe", dir);
+            }
+            catch { }
+        };
+
         var miCheck = new ToolStripMenuItem("Check for Updates...");
         miCheck.Click += async (_, _) => await CheckForUpdatesAsync(silent: false);
 
@@ -387,6 +429,7 @@ public class MainForm : Form
         menu.Items.Add(miOpen);
         menu.Items.Add(miQuick);
         menu.Items.Add(miCopyLast);
+        menu.Items.Add(miExtFolder);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(miStartup);
         menu.Items.Add(miCheck);
@@ -481,6 +524,7 @@ public class MainForm : Form
             _trayIcon.ShowBalloonTip(3000);
             return;
         }
+        _syncServer?.Dispose();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _tip.Dispose();
@@ -567,7 +611,7 @@ public class MainForm : Form
         var sidebar = new Guna2Panel
         {
             Dock = DockStyle.Left,
-            Width = 250,
+            Width = 220,
             FillColor = C_Sidebar,
         };
         sidebar.Paint += (_, e) =>
@@ -621,7 +665,7 @@ public class MainForm : Form
         };
         btnTheme.HoverState.FillColor = C_Accent;
         btnTheme.HoverState.ForeColor = Color.White;
-        btnTheme.Click += (_, _) => { _isDark = !_isDark; RebuildUi(); };
+        btnTheme.Click += (_, _) => { _isDark = !_isDark; _settings.IsDarkMode = _isDark; SecureConfig.Save(_settings); RebuildUi(); };
 
         var btnLang = new Guna2Button
         {
@@ -635,7 +679,7 @@ public class MainForm : Form
         };
         btnLang.HoverState.FillColor = C_Accent;
         btnLang.HoverState.ForeColor = Color.White;
-        btnLang.Click += (_, _) => { _lang = _lang == "vi" ? "en" : "vi"; RebuildUi(); };
+        btnLang.Click += (_, _) => { _lang = _lang == "vi" ? "en" : "vi"; _settings.Language = _lang; SecureConfig.Save(_settings); RebuildUi(); };
 
         footerFlow.Controls.Add(btnTheme);
         footerFlow.Controls.Add(btnLang);
@@ -689,7 +733,7 @@ public class MainForm : Form
         {
             Dock = DockStyle.Fill,
             BackColor = C_Bg,
-            Padding = new Padding(32, 28, 32, 28),
+            Padding = new Padding(20, 18, 20, 18),
         };
 
         var pageCreate = BuildCreatePage();
@@ -766,7 +810,7 @@ public class MainForm : Form
         var btn = new Guna2Button
         {
             Text = "  " + text,
-            Width = 214,
+            Width = 188,
             Height = 44,
             TextAlign = HorizontalAlignment.Left,
             Margin = new Padding(0, 0, 0, 4),
@@ -790,8 +834,13 @@ public class MainForm : Form
             SuspendLayout();
             for (int i = 0; i < _pages.Count; i++)
             {
-                _pages[i].Visible = i == index;
                 bool active = i == index;
+                if (active) _pages[i].Visible = true;
+            }
+            for (int i = 0; i < _pages.Count; i++)
+            {
+                bool active = i == index;
+                if (!active) _pages[i].Visible = false;
                 _navButtons[i].FillColor = active ? C_SidebarActive : Color.Transparent;
                 _navButtons[i].ForeColor = active ? C_SidebarTextActive : C_SidebarText;
                 _navButtons[i].Font = new Font("Segoe UI", 10F, active ? FontStyle.Bold : FontStyle.Regular);
@@ -801,7 +850,8 @@ public class MainForm : Form
         finally
         {
             SendMessage(Handle, WM_SETREDRAW, true, 0);
-            Refresh();
+            Invalidate(true);
+            Update();
         }
     }
 
@@ -827,8 +877,8 @@ public class MainForm : Form
             RowCount = 1,
             Margin = new Padding(0, 8, 0, 0),
         };
-        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 58));
-        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 42));
+        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 60));
+        splitLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40));
         splitLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         var grpInfo = new Guna2GroupBox
@@ -852,9 +902,9 @@ public class MainForm : Form
             ColumnCount = 3,
             AutoSize = false,
         };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 140));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 122));
 
         var btnBrowse = new Guna2Button();
         var btnRandom = new Guna2Button();
@@ -896,18 +946,32 @@ public class MainForm : Form
             ? "Tự sinh slug ngẫu nhiên từ tiêu đề (nếu có) hoặc 6 ký tự ngẫu nhiên."
             : "Auto-generate a slug from the title (if set) or 6 random characters.");
 
-        // Expiry row
+        // Options rows (2 clean rows so controls never clip or squeeze Column 1)
         int expRow = layout.RowCount;
         layout.RowCount++;
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        var expFlow = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 6, 0, 6) };
+
+        var optionsPanel = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2,
+            Margin = new Padding(0, 4, 0, 4),
+        };
+        optionsPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        optionsPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        optionsPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var expFlow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 2, 0, 4) };
         _chkExpiry.Text = _lang == "vi" ? "  Hết hạn sau ngày:" : "  Expires after:";
         _chkExpiry.CheckedState.FillColor = C_Accent;
         _chkExpiry.ForeColor = C_Text;
         _chkExpiry.Font = new Font("Segoe UI", 9.5F);
         _chkExpiry.AutoSize = true;
         _dtpExpiry.Format = DateTimePickerFormat.Short;
-        _dtpExpiry.Width = 130;
+        _dtpExpiry.Width = 120;
         _dtpExpiry.Enabled = _chkExpiry.Checked;
         expFlow.Controls.Add(_chkExpiry);
         expFlow.Controls.Add(_dtpExpiry);
@@ -916,26 +980,38 @@ public class MainForm : Form
         _cmbDelay.Items.AddRange(new object[] { "0s", "1s", "3s" });
         _cmbDelay.SelectedIndex = 1;
         _cmbDelay.Width = 65;
-        _cmbDelay.Margin = new Padding(16, 0, 0, 0);
-        expFlow.Controls.Add(new Label { Text = "Delay:", AutoSize = true, ForeColor = C_TextSec, Margin = new Padding(16, 4, 4, 0) });
+        _cmbDelay.Margin = new Padding(12, 0, 0, 0);
+        expFlow.Controls.Add(new Label { Text = "Delay:", AutoSize = true, ForeColor = C_TextSec, Margin = new Padding(12, 4, 4, 0) });
         expFlow.Controls.Add(_cmbDelay);
 
+        var flagsFlow = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0, 2, 0, 0) };
         _chkCleanUrl.Text = _lang == "vi" ? "  Sạch URL" : "  Clean URL";
         _chkCleanUrl.Checked = true;
         _chkCleanUrl.CheckedState.FillColor = C_Accent;
         _chkCleanUrl.ForeColor = C_Text;
         _chkCleanUrl.Font = new Font("Segoe UI", 9.5F);
         _chkCleanUrl.AutoSize = true;
-        _chkCleanUrl.Margin = new Padding(14, 2, 0, 0);
-        expFlow.Controls.Add(_chkCleanUrl);
+        _chkCleanUrl.Margin = new Padding(0, 2, 0, 0);
+        flagsFlow.Controls.Add(_chkCleanUrl);
 
-        layout.Controls.Add(new Panel { BackColor = Color.Transparent }, 0, expRow);
-        layout.Controls.Add(expFlow, 1, expRow);
-        layout.SetColumnSpan(expFlow, 2);
+        _chkQuickRedirect.Text = _lang == "vi" ? "  Chuyển hướng nhanh" : "  Quick Redirect";
+        _chkQuickRedirect.CheckedState.FillColor = C_Accent;
+        _chkQuickRedirect.ForeColor = C_Text;
+        _chkQuickRedirect.Font = new Font("Segoe UI", 9.5F);
+        _chkQuickRedirect.AutoSize = true;
+        _chkQuickRedirect.Margin = new Padding(16, 2, 0, 0);
+        flagsFlow.Controls.Add(_chkQuickRedirect);
+
+        optionsPanel.Controls.Add(expFlow, 0, 0);
+        optionsPanel.Controls.Add(flagsFlow, 0, 1);
+
+        layout.Controls.Add(optionsPanel, 0, expRow);
+        layout.SetColumnSpan(optionsPanel, 3);
         RegisterTip(_txtUtmCampaign, _lang == "vi" ? "Gắn utm_source=facebook&utm_medium=social&utm_campaign=... vào URL đích." : "Appends utm_source=facebook&utm_medium=social&utm_campaign=... to target URL.");
         RegisterTip(_chkExpiry, _lang == "vi" ? "Sau ngày này, link sẽ hiện thông báo hết hạn thay vì chuyển hướng." : "After this date, the link shows an expired notice instead of redirecting.");
         RegisterTip(_cmbDelay, _lang == "vi" ? "Thời gian chờ (giây) trước khi chuyển hướng người dùng sang URL đích." : "Delay in seconds before redirecting visitors to the target URL.");
         RegisterTip(_chkCleanUrl, _lang == "vi" ? "Tự động xóa fbclid, gclid, utm_*, s, t, si... khỏi URL đích." : "Automatically strips fbclid, gclid, utm_*, s, t, si... from target URL.");
+        RegisterTip(_chkQuickRedirect, _lang == "vi" ? "Tạo trang chuyển hướng gọn nhẹ, bỏ qua lấy OG tags và ảnh thumbnail." : "Creates a minimal redirect page without scraping OG tags or uploading a thumbnail.");
 
         grpInfo.Controls.Add(layout);
 
@@ -984,18 +1060,22 @@ public class MainForm : Form
         _picPreview.BackColor = C_Bg;
 
         _lblPreviewDomain.Location = new Point(150, 12);
-        _lblPreviewDomain.Size = new Size(220, 16);
+        _lblPreviewDomain.Size = new Size(prevCard.Width - 162, 16);
+        _lblPreviewDomain.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        _lblPreviewDomain.AutoEllipsis = true;
         _lblPreviewDomain.Font = new Font("Segoe UI", 8F);
         _lblPreviewDomain.ForeColor = C_TextMuted;
 
         _lblPreviewTitle.Location = new Point(150, 30);
-        _lblPreviewTitle.Size = new Size(220, 22);
+        _lblPreviewTitle.Size = new Size(prevCard.Width - 162, 22);
+        _lblPreviewTitle.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _lblPreviewTitle.Font = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
         _lblPreviewTitle.ForeColor = C_Text;
         _lblPreviewTitle.AutoEllipsis = true;
 
         _lblPreviewDesc.Location = new Point(150, 54);
-        _lblPreviewDesc.Size = new Size(220, 42);
+        _lblPreviewDesc.Size = new Size(prevCard.Width - 162, 42);
+        _lblPreviewDesc.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
         _lblPreviewDesc.Font = new Font("Segoe UI", 8.5F);
         _lblPreviewDesc.ForeColor = C_TextSec;
         _lblPreviewDesc.AutoEllipsis = true;
@@ -1082,14 +1162,15 @@ public class MainForm : Form
         rightLayout.Controls.Add(_resultPanel, 0, 2);
 
         // Action buttons
-        var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        var actionWrap = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = true, Margin = new Padding(0, 4, 0, 0) };
         StylePrimaryButton(_btnCreate, L("btn_create"));
         _btnCreate.Width = 175;
         _btnCreate.Height = 44;
+        _btnCreate.Margin = new Padding(0, 0, 8, 8);
         StyleSecondaryButton(_btnBulk, _lang == "vi" ? "📦  Tạo hàng loạt" : "📦  Bulk Create");
         _btnBulk.Height = 44;
-        _btnBulk.Width = 150;
-        _btnBulk.Margin = new Padding(8, 0, 0, 0);
+        _btnBulk.Width = 165;
+        _btnBulk.Margin = new Padding(0, 0, 0, 8);
         actionWrap.Controls.Add(_btnCreate);
         actionWrap.Controls.Add(_btnBulk);
         rightLayout.Controls.Add(actionWrap, 0, 3);
@@ -1692,7 +1773,7 @@ public class MainForm : Form
         {
             FillColor = C_Card,
             BorderRadius = 16,
-            Padding = new Padding(32, 28, 32, 28),
+            Padding = new Padding(22, 20, 22, 20),
         };
         card.ShadowDecoration.Enabled = true;
         card.ShadowDecoration.Color = Color.FromArgb(_isDark ? 40 : 20, 0, 0, 0);
@@ -1707,7 +1788,7 @@ public class MainForm : Form
         layout.RowCount++;
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        var wrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 24) };
+        var wrap = new TableLayoutPanel { Dock = DockStyle.Top, ColumnCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 12) };
         wrap.Controls.Add(new Label
         {
             Text = title,
@@ -1856,6 +1937,14 @@ public class MainForm : Form
         _btnCreate.Click += BtnCreate_Click;
         _btnBulk.Click += async (_, _) => await BulkCreateAsync();
         _chkExpiry.CheckedChanged += (_, _) => _dtpExpiry.Enabled = _chkExpiry.Checked;
+        _chkQuickRedirect.CheckedChanged += (_, _) =>
+        {
+            if (_settings.QuickRedirect != _chkQuickRedirect.Checked)
+            {
+                _settings.QuickRedirect = _chkQuickRedirect.Checked;
+                SecureConfig.Save(_settings);
+            }
+        };
         _btnSaveSettings.Click += BtnSaveSettings_Click;
         _btnTestGitHub.Click += BtnTestGitHub_Click;
         _txtTargetUrl.Leave += TxtTargetUrl_Leave;
@@ -1893,23 +1982,22 @@ public class MainForm : Form
         _txtFbAppToken.Text = _settings.FbAppToken;
         _txtAnalyticsId.Text = _settings.AnalyticsId;
         _chkGhExpiry.Checked = _settings.GitHubTokenExpiry.HasValue;
+        _chkQuickRedirect.Checked = _settings.QuickRedirect;
         if (_settings.GitHubTokenExpiry.HasValue)
             _dtpGhExpiry.Value = _settings.GitHubTokenExpiry.Value;
     }
 
     private void BtnSaveSettings_Click(object? sender, EventArgs e)
     {
-        bool startupChanged = _settings.StartWithWindows != _chkStartWithWindows.Checked
-            || _settings.StartMinimized != _chkStartMinimized.Checked;
         _settings.StartWithWindows = _chkStartWithWindows.Checked;
         _settings.StartMinimized = _chkStartMinimized.Checked;
-        if (startupChanged && _chkStartWithWindows.Checked)
+        if (_chkStartWithWindows.Checked)
         {
             StartupService.SetEnabled(true, _chkStartMinimized.Checked);
             if (_trayMenuStartup != null)
                 _trayMenuStartup.Checked = true;
         }
-        else if (startupChanged && !_chkStartWithWindows.Checked)
+        else
         {
             StartupService.SetEnabled(false);
             if (_trayMenuStartup != null)
@@ -1994,9 +2082,13 @@ public class MainForm : Form
 
     private async void TxtTargetUrl_Leave(object? sender, EventArgs e)
     {
-        var url = _txtTargetUrl.Text.Trim();
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        if (!UrlSanitizer.TryCleanAndValidate(_txtTargetUrl.Text, out var url, out _))
+            return;
+
+        if (!string.Equals(_txtTargetUrl.Text, url, StringComparison.Ordinal))
+            _txtTargetUrl.Text = url;
+
+        if (_chkQuickRedirect.Checked)
             return;
 
         // Chỉ fetch nếu các ô còn trống
@@ -2049,12 +2141,13 @@ public class MainForm : Form
     private async void BtnCreate_Click(object? sender, EventArgs e)
     {
         if (!_btnCreate.Enabled) return;
-        var targetUrl = _txtTargetUrl.Text.Trim();
-        if (!LinkStore.IsSafeHttpUrl(targetUrl))
+        if (!UrlSanitizer.TryCleanAndValidate(_txtTargetUrl.Text, out var targetUrl, out var urlErr))
         {
-            MessageBox.Show(this, L("msg_url_invalid"), L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, string.IsNullOrEmpty(urlErr) ? L("msg_url_invalid") : urlErr, L("msg_err"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
+        if (!string.Equals(_txtTargetUrl.Text, targetUrl, StringComparison.Ordinal))
+            _txtTargetUrl.Text = targetUrl;
         if (!HasValidUploadConfig())
         {
             MessageBox.Show(this, L("msg_no_ftp"), L("msg_no_ftp_title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -2093,28 +2186,48 @@ public class MainForm : Form
         }
         DateTime? expiresAt = _chkExpiry.Checked ? _dtpExpiry.Value.Date.AddDays(1).AddSeconds(-1) : null;
         int delaySec = _cmbDelay.SelectedIndex switch { 0 => 0, 2 => 3, _ => 1 };
+        bool quickMode = _chkQuickRedirect.Checked;
 
-        SetBusy(true, L("status_img"));
+        SetBusy(true, L("status_checking_url"));
+        var (isAlive, aliveErr) = await UrlSanitizer.CheckAliveAsync(targetUrl);
+        if (!isAlive)
+        {
+            SetBusy(false, L("status_ready"));
+            var deadRes = MessageBox.Show(
+                this,
+                string.Format(L("msg_url_dead"), aliveErr ?? "Unreachable"),
+                L("msg_url_dead_title"),
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2);
+            if (deadRes != DialogResult.Yes)
+                return;
+        }
+
+        SetBusy(true, quickMode ? (L("status_upload")) : L("status_img"));
         var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_" + slug);
         try
         {
             string imageFileName = "";
             int imgW = 0, imgH = 0;
-            var imageSource = _txtImageSource.Text.Trim();
-            if (imageSource != "")
+            if (!quickMode)
             {
-                try
+                var imageSource = _txtImageSource.Text.Trim();
+                if (imageSource != "")
                 {
-                    var fetched = await ImageFetcher.FetchAsync(imageSource, tempDir, slug);
-                    imageFileName = fetched.FileName;
-                    imgW = fetched.Width;
-                    imgH = fetched.Height;
-                }
-                catch
-                {
-                    // Ảnh không tải được (hotlink protection, 404,...) → tiếp tục không có ảnh
-                    _lblStatus.Text = "⚠️  Không tải được ảnh, tạo link không có thumbnail...";
-                    await Task.Delay(800);
+                    try
+                    {
+                        var fetched = await ImageFetcher.FetchAsync(imageSource, tempDir, slug);
+                        imageFileName = fetched.FileName;
+                        imgW = fetched.Width;
+                        imgH = fetched.Height;
+                    }
+                    catch
+                    {
+                        // Ảnh không tải được (hotlink protection, 404,...) → tiếp tục không có ảnh
+                        _lblStatus.Text = "⚠️  Không tải được ảnh, tạo link không có thumbnail...";
+                        await Task.Delay(800);
+                    }
                 }
             }
 
@@ -2131,7 +2244,7 @@ public class MainForm : Form
                 Created = DateTime.Now,
             };
 
-            if (imageFileName == "")
+            if (!quickMode && imageFileName == "")
             {
                 var domain = Uri.TryCreate(_settings.BaseUrl, UriKind.Absolute, out var bu) ? bu.Host : "FB Link Tool";
                 var fallback = ImageFetcher.GenerateFallbackOgImage(entry.Title, domain, tempDir, slug);
@@ -2141,7 +2254,9 @@ public class MainForm : Form
                 entry.ImageUrl = imageFileName;
             }
 
-            var html = HtmlGenerator.BuildLandingHtml(entry, imageFileName, imgW, imgH, delaySec, expiresAt, _settings.AnalyticsId);
+            var html = quickMode
+                ? HtmlGenerator.BuildMinimalRedirectHtml(targetUrl)
+                : HtmlGenerator.BuildLandingHtml(entry, imageFileName, imgW, imgH, delaySec, expiresAt, _settings.AnalyticsId);
             var htmlPath = Path.Combine(tempDir, "index.html");
             Directory.CreateDirectory(tempDir);
             await File.WriteAllTextAsync(htmlPath, html);
@@ -2493,12 +2608,15 @@ public class MainForm : Form
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var urls = txt.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(LinkStore.IsSafeHttpUrl)
+            .Select(raw => UrlSanitizer.TryCleanAndValidate(raw, out var clean, out _) ? clean : null)
+            .Where(u => u != null)
+            .Cast<string>()
             .ToList();
         if (urls.Count == 0) return;
 
         var campaign = _txtUtmCampaign.Text.Trim();
         DateTime? expiresAt = _chkExpiry.Checked ? _dtpExpiry.Value.Date.AddDays(1).AddSeconds(-1) : null;
+        bool quickMode = _chkQuickRedirect.Checked;
         var created = new List<string>();
         SetBusy(true, $"⏳  Bulk 0/{urls.Count}...");
         try
@@ -2512,12 +2630,15 @@ public class MainForm : Form
                 var tempDir = Path.Combine(Path.GetTempPath(), "FbLinkTool_" + slug);
                 try
                 {
-                    OgData og;
-                    try { og = await OgFetcher.FetchAsync(url); } catch { og = new OgData(url, "", ""); }
+                    OgData og = new OgData(url, "", "");
                     string imgName = ""; int w = 0, h = 0;
-                    if (!string.IsNullOrEmpty(og.ImageUrl))
+                    if (!quickMode)
                     {
-                        try { var f = await ImageFetcher.FetchAsync(og.ImageUrl, tempDir, slug); imgName = f.FileName; w = f.Width; h = f.Height; } catch { }
+                        try { og = await OgFetcher.FetchAsync(url); } catch { }
+                        if (!string.IsNullOrEmpty(og.ImageUrl))
+                        {
+                            try { var f = await ImageFetcher.FetchAsync(og.ImageUrl, tempDir, slug); imgName = f.FileName; w = f.Width; h = f.Height; } catch { }
+                        }
                     }
                     var entry = new LinkEntry
                     {
@@ -2526,7 +2647,9 @@ public class MainForm : Form
                         Description = og.Description, ImageUrl = imgName,
                         PublicLink = $"{_settings.BaseUrl.TrimEnd('/')}/{slug}/", Created = DateTime.Now,
                     };
-                    var html = HtmlGenerator.BuildLandingHtml(entry, imgName, w, h, 1, expiresAt);
+                    var html = quickMode
+                        ? HtmlGenerator.BuildMinimalRedirectHtml(url)
+                        : HtmlGenerator.BuildLandingHtml(entry, imgName, w, h, 1, expiresAt);
                     Directory.CreateDirectory(tempDir);
                     var htmlPath = Path.Combine(tempDir, "index.html");
                     await File.WriteAllTextAsync(htmlPath, html);
